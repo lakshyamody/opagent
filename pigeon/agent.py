@@ -77,6 +77,11 @@ class Agent:
                 return t["company"]
         return ""
 
+    def is_d2c_target(self, full_name: str) -> bool:
+        """On a connect-target list (all D2C brands) and not marked as a non-D2C skip."""
+        n = rules.norm(full_name)
+        return any(rules.norm(t.get("name")) == n for t in self.targets) and n not in (self.store.get("non_d2c") or [])
+
     def paused(self, acct: str) -> bool:
         return (self.store.get(f"pause:{acct}") or 0) > time.time()
 
@@ -175,7 +180,7 @@ class Agent:
     def handle_reply(self, acc, c, msgs, w):
         a = acc.name
         name = f"{c['first']} {c['last']}".strip()
-        first = rules.first_name(c["first"])
+        first = rules.first_name(name)
         new = "\n".join(m["text"] for m in w)
         dnc = rules.is_dnc(name, c["headline"], self.cfg.get("do_not_contact")) or self.store.done("dnc", f"{a}:{c['urn']}")
         if self.has_claude:
@@ -373,7 +378,7 @@ class Agent:
         msgs = acc.msgs(job["urn"])
         if rules.sent_marker(msgs, T.MARK_LIST):
             return
-        text = T.fill(T.LIST, rules.first_name(job["first"]), res.get("brand") or job.get("brand"))
+        text = T.fill(T.LIST, rules.first_name(job.get("name") or job["first"]), res.get("brand") or job.get("brand"))
         if self._send(acc, job["urn"], text, "list", name, file=res["path"]):
             self.store.set("list_users", (self.store.get("list_users") or []) + res.get("users", []))
             self.say("list sent", f"{name} ({a}): {res.get('count')} threads for {res.get('brand') or 'them'}.\n{res.get('verdict', '')[:300]}")
@@ -398,10 +403,16 @@ class Agent:
 
     def send_opener(self, acc, job, res):
         a = acc.name
-        if any(rules.norm(f"{c['first']} {c['last']}") == rules.norm(job["name"]) for c in self.recent_convs(acc, days=90, ttl=300)):
-            self.store.mark("opener", job["profile"], {"skipped": "conversation exists"})
+        # skip if EITHER account already talks to them (e.g. Thea messaged them, now they connected with Lakshya too)
+        for a2 in self.cfg["accounts"]:
+            acc2 = acc if a2 == a else self.ready(a2)
+            if acc2 and any(rules.norm(f"{c['first']} {c['last']}") == rules.norm(job["name"]) for c in self.recent_convs(acc2, days=90, ttl=300)):
+                self.store.mark("opener", job["profile"], {"skipped": f"conversation exists on {a2}"})
+                return
+        if any(rules.norm(job["name"]) == rules.norm(x) for x in self.cfg.get("openers_hold", [])):
+            self.store.mark("opener", job["profile"], {"skipped": "held for Lakshya"})
             return
-        text = T.opener(a, rules.first_name(job["first"]), res.get("brand", ""), res["specific"])
+        text = T.opener(a, rules.first_name(job.get("name") or job["first"]), res.get("brand", ""), res["specific"])
         if self.dry:
             log.info("[dry run] opener %s -> %s: %s", a, job["name"], text[:120])
             return
@@ -610,6 +621,8 @@ class Agent:
             name = f"{c['first']} {c['last']}".strip()
             if rules.is_dnc(name, c["headline"], self.cfg.get("do_not_contact")) or self.store.done("dnc", f"{a}:{c['urn']}"):
                 continue
+            if self.cfg.get("followups_d2c_only", True) and not self.is_d2c_target(name):
+                continue  # Lakshya, Dec 2: follow-ups only to D2C founders (people on the connect-target lists)
             msgs = acc.msgs(c["urn"])
             step = rules.fu_step_due(msgs, now, seq_start)
             if step:
@@ -634,7 +647,9 @@ class Agent:
         fresh = acc.msgs(item["urn"])
         if rules.fu_step_due(fresh, now_ms(), seq_start) != item["step"]:
             return  # they replied or something changed since the scan
-        text = T.fu_text(item["step"], rules.first_name(item["first"]), self.brand_for(item["name"]))
+        if self.cfg.get("followups_d2c_only", True) and not self.is_d2c_target(item["name"]):
+            return
+        text = T.fu_text(item["step"], rules.first_name(item.get("name") or item["first"]), self.brand_for(item["name"]))
         self._send(acc, item["urn"], text, f"FU{item['step']}", item["name"])
 
     # ------------------------------------------------------------------ scheduled jobs

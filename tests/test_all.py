@@ -54,8 +54,8 @@ def test_waiting_on_us():
 
 
 def test_dnc():
-    assert rules.is_dnc("Kshitij Bhatt", "", ["kshitij bhatt"])
-    assert rules.is_dnc("Gaurang Shah", "", ["gaurang"])
+    assert rules.is_dnc("Jane Doe", "", ["jane doe"])
+    assert rules.is_dnc("John Roe", "", ["john"])
     assert rules.is_dnc("Kayla Alexander", "Pediatric SLP | Speech therapy")
     assert rules.is_dnc("Anna Lee", "Speech-Language Pathologist")
     assert not rules.is_dnc("Gaurav Jain", "Founder")
@@ -158,8 +158,8 @@ def test_call_request_gets_link_once(agent):
 
 
 def test_dnc_gets_nothing(agent):
-    agent.cfg["do_not_contact"] = ["Kshitij Bhatt"]
-    th = {"u2": thread("u2", "Kshitij", "Bhatt", [{"mine": True, "ago_h": 30, "text": "opener"}, {"mine": False, "ago_h": 0.1, "text": "can we set up a call?"}])}
+    agent.cfg["do_not_contact"] = ["Jane Doe"]
+    th = {"u2": thread("u2", "Jane", "Doe", [{"mine": True, "ago_h": 30, "text": "opener"}, {"mine": False, "ago_h": 0.1, "text": "can we set up a call?"}])}
     acc = FakeAcc("Lakshya", th)
     agent.check_inbox(acc)
     assert acc.sent == []
@@ -171,6 +171,7 @@ def test_followup_queue_and_send(agent, monkeypatch):
     monkeypatch.setattr("pigeon.agent.time.sleep", lambda s: None)
     agent.targets = [{"name": "Neha Shah", "company": "Naya N Coco"}]
     th = {"u3": thread("u3", "Neha", "Shah", [{"mine": True, "ago_h": 100, "text": "opener"}, {"mine": True, "ago_h": 50, "text": "fu1"}]),
+          "u10": thread("u10", "Saas", "Founder", [{"mine": True, "ago_h": 100, "text": "opener"}]),
           "u4": thread("u4", "Ravi", "K", [{"mine": True, "ago_h": 100, "text": "opener"}, {"mine": False, "ago_h": 90, "text": "not now"}])}
     acc = FakeAcc("Thea", th)
     agent.scan_followups(acc)

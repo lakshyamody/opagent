@@ -138,9 +138,16 @@ def ist(ts_ms: int | float | None = None) -> datetime:
     return t.astimezone(ZoneInfo("Asia/Kolkata"))
 
 
+TITLES = {"dr", "mr", "mrs", "ms", "miss", "prof", "er", "ca", "cs", "adv", "sri", "shri", "smt", "capt", "col", "vaidya"}
+
+
 def first_name(name: str) -> str:
-    w = (name or "").strip().split()
-    return w[0].capitalize() if w and w[0].islower() else (w[0] if w else "")
+    w = [x for x in (name or "").strip().split() if x.strip(".,").lower() not in TITLES] or (name or "").split()
+    if not w:
+        return ""
+    w = [x for x in w if len(x.strip(".")) > 1] or w
+    f = w[0].strip(",")
+    return f.capitalize() if (f.islower() or (f.isupper() and len(f) > 1)) else f
 
 
 def reminder_text(first: str, start_iso: str, tz: str) -> str:

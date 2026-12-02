@@ -1,6 +1,6 @@
 // Runs inside a linkedin.com page of the right account. Same Voyager calls the cloud tasks use.
 (() => {
-  if (window.__pg) return 'ok';
+  if (window.__pg && window.__pg.v === 3) return 'ok';
   const csrf = () => (document.cookie.match(/JSESSIONID="?([^";]+)/) || [])[1];
   const E = s => encodeURIComponent(s).replace(/\(/g, '%28').replace(/\)/g, '%29');
   const bad = st => st === 429 || st === 999 || st === 403;
@@ -12,6 +12,7 @@
   };
   let myId = null;
   window.__pg = {
+    v: 3,
     async me() {
       const m = await get('/voyager/api/me', 'application/json');
       const mp = m.miniProfile || {};
