@@ -77,12 +77,15 @@ def test_plain_yes():
         assert not rules.looks_like_plain_yes(s), s
 
 
-def test_reminder_text_timezones():
-    assert rules.reminder_text("Smita", "2026-12-03T14:30:00Z", "Asia/Kolkata") == \
-        "Hey Smita, just wanted to check in and remind you about our call at 8:00 PM IST. Looking forward to speaking with you!"
-    assert "EST" in rules.reminder_text("A", "2026-12-03T17:00:00Z", "America/New_York")
-    assert "12:00 PM" in rules.reminder_text("A", "2026-12-03T17:00:00Z", "America/New_York")
-    assert "GMT+4" in rules.reminder_text("A", "2026-12-03T10:00:00Z", "Asia/Dubai")
+def test_reminder_text_and_day_before():
+    from datetime import datetime, timezone
+    assert rules.reminder_text("Smita") == "Hey Smita, just a quick reminder about our call tomorrow.\n\nLooking forward to speaking with you."
+    now = datetime(2026, 12, 2, 10, 0, tzinfo=timezone.utc)  # 3:30pm IST Dec 2
+    assert rules.is_tomorrow("2026-12-03T08:30:00Z", "Asia/Kolkata", now)
+    assert not rules.is_tomorrow("2026-12-02T14:30:00Z", "Asia/Kolkata", now)
+    assert not rules.is_tomorrow("2026-12-04T08:30:00Z", "Asia/Kolkata", now)
+    # 7pm Dec 2 in New York is still "today" there even though it's Dec 3 in UTC
+    assert not rules.is_tomorrow("2026-12-03T00:00:00Z", "America/New_York", now)
 
 
 def test_templates_brand_and_you():
@@ -92,14 +95,22 @@ def test_templates_brand_and_you():
     assert "your category" in t and "examples for you!" in t
     assert "{" not in T.fu_text(4, "A", "B") and "{" not in T.fill(T.LIST, "A", "Gud Gum")
     assert T.bold("Would 10?") == "𝗪𝗼𝘂𝗹𝗱 𝟭𝟬?"
-    cb = T.CALLBOOK.format(first="Smita", aman="Aman, my cofounder", link=T.CALENDLY)
-    assert cb == "sure Smita! Aman, my cofounder will take the call\n\ngrab any slot that works for you here: https://calendly.com/aman-trypigeon/30min"
+    cb = T.fill(T.CALLBOOK, "Smita", "CelebCrush", my=T.my("Lakshya"), link=T.CALENDLY)
+    assert cb == ("Sounds good. Here's Aman's calendar: https://calendly.com/aman-trypigeon/30min\n\n"
+                  "He's my cofounder and will walk you through how we'd approach this for CelebCrush. Feel free to pick whatever time works for you.")
+    assert "Aman, our cofounder, will join" in T.CALLBOOK_PROPOSED.format(time="tomorrow 4pm", my=T.my("Thea"), link=T.CALENDLY)
+    assert T.fill(T.QUAL1, "Raj", "").startswith("Hey Raj, happy to put this together.") and "about you." in T.fill(T.QUAL1, "Raj", "")
+    assert "I'm a 19-year-old founder building Pigeon" in T.opener("Lakshya", "A", "B", "c")
 
 
 def test_markers():
     t = [m(1, 5, "sure X! Aman, my cofounder will take the call\n\ngrab any slot ... https://calendly.com/aman-trypigeon/30min")]
     assert rules.sent_marker(t, T.MARK_CALLBOOK)
     assert not rules.sent_marker(t, T.MARK_CALLBOOK, NOW)
+    old = [m(1, 5, "Hey X! As promised, here's the list of Reddit conversations we found for Y.")]
+    assert rules.sent_marker(old, T.MARK_LIST) and rules.sent_marker([m(1, 5, T.fill(T.LIST, "X", "Y"))], T.MARK_LIST)
+    q = [m(1, 9, "opener"), m(0, 8, "sure!"), m(1, 7, T.fill(T.QUAL1, "X", "Y"))]
+    assert rules.last_ours_has(q, T.MARK_QUAL1) and not rules.last_ours_has(q, T.MARK_QUAL2)
 
 
 # ---------------------------------------------------------------- the agent with a fake LinkedIn account
@@ -149,7 +160,7 @@ def test_call_request_gets_link_once(agent):
     agent.store.set("last_send:Lakshya", 0)
     agent.check_inbox(acc)
     assert len(acc.sent) == 1
-    assert acc.sent[0][1].startswith("sure Smita! Aman, my cofounder will take the call\n\ncould you book that slot")
+    assert acc.sent[0][1].startswith("Yep, that works.\n\nAman, my cofounder, will join the call. Could you book it here")
     # they write again asking for a call: link isn't sent twice
     th["u1"]["msgs"].append({"mine": False, "at": int(time.time() * 1000), "text": "let's do a call", "recalled": False})
     th["u1"]["at"] = int(time.time() * 1000)
@@ -198,7 +209,7 @@ def test_opener_template_variants():
     t = T.opener("Thea", "Neha", "", "making coconut snacks.")
     assert "Came across what you're building and really liked how you're making coconut snacks. Curious" in t
     assert "I'm on the team building Pigeon, an AI agent" in t and "customers for you, along" in t
-    assert T.opener("Lakshya", "A", "B", "x").count("I'm a 19 year old founder building Pigeon") == 1
+    assert T.opener("Lakshya", "A", "B", "x").count("I'm a 19-year-old founder building Pigeon") == 1
 
 
 def test_list_request_queues_list_and_auto_reply(agent, monkeypatch):
@@ -209,9 +220,34 @@ def test_list_request_queues_list_and_auto_reply(agent, monkeypatch):
     th = {"u5": thread("u5", "Neha", "Shah", [{"mine": True, "ago_h": 30, "text": "opener"}, {"mine": False, "ago_h": 0.1, "text": "sure but how does it work?"}])}
     acc = FakeAcc("Lakshya", th)
     agent.check_inbox(acc)
-    assert acc.sent and acc.sent[0][1].startswith("sure, putting it together")
+    assert acc.sent and acc.sent[0][1].startswith("Hey Neha, happy to put this together.\n\nBefore I start")
     q = agent.store.get("jobs")
     assert len(q) == 1 and q[0]["type"] == "list" and q[0]["urn"] == "u5"
+
+
+def test_mixed_question_gets_answered_by_flow_reply(agent, monkeypatch):
+    import pigeon.agent as A
+    agent.has_claude = True
+    monkeypatch.setattr(A.brain, "triage", lambda *a, **k: {"list_request": True, "needs_lakshya": True, "summary": "list + how"})
+    monkeypatch.setattr(A.brain, "run", lambda *a, **k: '{"action":"reply","text":"Pigeon helps D2C brands find and reach potential customers on Reddit.","reason":""}')
+    th = {"u9": thread("u9", "Neha", "Shah", [{"mine": True, "ago_h": 30, "text": "opener"}, {"mine": False, "ago_h": 0.1, "text": "sure but how does it work?"}])}
+    acc = FakeAcc("Lakshya", th)
+    agent.check_inbox(acc)
+    assert len(acc.sent) == 1 and acc.sent[0][1].startswith("Pigeon helps D2C brands")
+    assert agent.store.get("jobs")[0]["type"] == "list"
+
+
+def test_qualifying_questions_step_through(agent, monkeypatch):
+    import pigeon.agent as A
+    agent.has_claude = True
+    monkeypatch.setattr(A.brain, "triage", lambda *a, **k: {"summary": "answered"})
+    monkeypatch.setattr(A.brain, "run", lambda *a, **k: '{"action":"none","text":"","reason":""}')
+    q1 = T.fill(T.QUAL1, "Neha", "Naya")
+    th = {"u10": thread("u10", "Neha", "Shah", [{"mine": True, "ago_h": 30, "text": "opener"}, {"mine": False, "ago_h": 3, "text": "yes"},
+                                                  {"mine": True, "ago_h": 2.9, "text": q1}, {"mine": False, "ago_h": 0.1, "text": "not yet"}])}
+    acc = FakeAcc("Lakshya", th)
+    agent.check_inbox(acc)
+    assert len(acc.sent) == 1 and acc.sent[0][1] == T.QUAL2
 
 
 def test_flag_goes_to_lakshya(agent, monkeypatch):
@@ -234,7 +270,7 @@ def test_list_result_sends_template_with_file(agent, tmp_path):
     f.write_bytes(b"x")
     agent.on_list({"acct": "Lakshya", "urn": "u7", "name": "Aasim Khan", "first": "Aasim"},
                   {"path": str(f), "brand": "Fuse", "count": 12, "verdict": "", "users": ["a", "b"]})
-    assert acc.sent[0][1].startswith("Hey Aasim! As promised, here's the list of Reddit conversations we found for Fuse.")
+    assert acc.sent[0][1].startswith("Hey Aasim, I've put together the list for Fuse.")
     assert acc.sent[0][2] == str(f)
     # never twice
     agent.on_list({"acct": "Lakshya", "urn": "u7", "name": "Aasim Khan", "first": "Aasim"}, {"path": str(f), "brand": "Fuse"})
@@ -278,7 +314,7 @@ def test_raw_list_goes_to_whoever_asked(agent, tmp_path, monkeypatch):
     agent.accounts["Lakshya"] = acc
     agent.store.set("waiting_lists", [{"acct": "Lakshya", "urn": "u8", "name": "Mayank Jain", "first": "Mayank", "brand": "Gud Gum"}])
     J.demolist_done(agent, {"work": str(work), "out_name": "Gud Gum Demo List.xlsx", "brand": "gudgum", "raw_stem": "gudgumdemolist"}, {"ok": True})
-    assert acc.sent and acc.sent[0][1].startswith("Hey Mayank! As promised, here's the list of Reddit conversations we found for Gud Gum.")
+    assert acc.sent and acc.sent[0][1].startswith("Hey Mayank, I've put together the list for Gud Gum.")
     assert acc.sent[0][2].endswith("sent/Gud Gum Demo List.xlsx")
     assert agent.store.get("waiting_lists") == []
 

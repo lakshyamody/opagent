@@ -89,8 +89,18 @@ def _q(s: str) -> str:
     return (s or "").lower().replace("\u2019", "'").replace("\u2018", "'")
 
 
-def sent_marker(msgs: list, marker: str, after_ms: int = 0) -> bool:
-    return any(_q(marker) in _q(m["text"]) for m in ours_after(msgs, after_ms))
+def sent_marker(msgs: list, marker, after_ms: int = 0) -> bool:
+    ms = (marker,) if isinstance(marker, str) else tuple(marker)
+    return any(_q(k) in _q(m["text"]) for m in ours_after(msgs, after_ms) for k in ms)
+
+
+def last_ours_has(msgs: list, marker) -> bool:
+    """True if our most recent message carries the marker (used to step through the qualifying questions)."""
+    ours = [m for m in msgs if m.get("mine") and not m.get("recalled")]
+    if not ours:
+        return False
+    ms = (marker,) if isinstance(marker, str) else tuple(marker)
+    return any(_q(k) in _q(ours[-1]["text"]) for k in ms)
 
 
 # --- cheap pre-filters (the Claude triage decides when it's available)
@@ -150,6 +160,13 @@ def first_name(name: str) -> str:
     return f.capitalize() if (f.islower() or (f.isupper() and len(f) > 1)) else f
 
 
-def reminder_text(first: str, start_iso: str, tz: str) -> str:
-    t, z = reminder_time(start_iso, tz)
-    return T.REMINDER.format(first=first, time=t, zone=z)
+def reminder_text(first: str, start_iso: str = "", tz: str = "") -> str:
+    return T.REMINDER.format(first=first)
+
+
+def is_tomorrow(start_iso: str, tz: str, now=None) -> bool:
+    """The call falls on the calendar day after today, in the invitee's own time zone."""
+    z = ZoneInfo(tz or "Asia/Kolkata")
+    st = datetime.fromisoformat(start_iso.replace("Z", "+00:00")).astimezone(z)
+    nw = (now or datetime.now(timezone.utc)).astimezone(z)
+    return (st.date() - nw.date()).days == 1

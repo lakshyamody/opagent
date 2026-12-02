@@ -11,7 +11,7 @@ OPENER = ("Hey {first}\n\n"
           "discussing problems your product solves, or looking for alternatives. It helps you reach them through personalised DMs and get your brand "
           "discovered through relevant posts and comments.\n\n"
           "I'd love to send you 10 real Reddit threads where people could be potential customers for {brand}, along with suggestions on how to engage with them. {q}")
-OPENER_INTRO = {"Lakshya": "I'm a 19 year old founder building Pigeon", "Thea": "I'm on the team building Pigeon"}
+OPENER_INTRO = {"Lakshya": "I'm a 19-year-old founder building Pigeon", "Thea": "I'm on the team building Pigeon"}
 MARK_OPENER = "potential customers for"
 
 
@@ -21,26 +21,34 @@ def opener(account: str, first: str, brand: str, specific: str) -> str:
                          intro=OPENER_INTRO[account], brand=b or "you", q=bold(OPENER_Q))
 
 
-# --- call booking (hourly sync wording, Dec 2 2026)
-CALLBOOK = "sure {first}! {aman} will take the call\n\ngrab any slot that works for you here: {link}"
-CALLBOOK_PROPOSED = "sure {first}! {aman} will take the call\n\ncould you book that slot here so it's on both calendars: {link}"
+# ===== Chat flow (Lakshya's doc, Dec 2 2026). {my} is "my" from Lakshya's account, "our" from Thea's.
 
-# --- call reminder (Nov 17)
-REMINDER = ("Hey {first}, just wanted to check in and remind you about our call at {time} {zone}. "
-            "Looking forward to speaking with you!")
+# --- they agree to a call
+CALLBOOK = ("Sounds good. Here's Aman's calendar: {link}\n\n"
+            "He's {my} cofounder and will walk you through how we'd approach this for {brand}. Feel free to pick whatever time works for you.")
+# --- they suggest a call time
+CALLBOOK_PROPOSED = ("Yep, {time} works.\n\n"
+                     "Aman, {my} cofounder, will join the call. Could you book it here so it's on both our calendars?\n\n{link}")
 
-# --- plain yes to the list (Nov 17)
-PLAIN_YES = ("Absolutely, Happy to put this together for you.\n"
-             "Before I start, I'd love to understand a little more about {brand} so I can make the research relevant.\n\n"
-             "Are you currently using Reddit to acquire customers or build brand visibility, or is it a channel you haven't explored yet?")
+# --- call reminder (sent the day before the call)
+REMINDER = "Hey {first}, just a quick reminder about our call tomorrow.\n\nLooking forward to speaking with you."
 
-# --- finished list (Nov 17)
-LIST = ("Hey {first}! As promised, here's the list of Reddit conversations we found for {brand}.\n\n"
-        "These are people actively looking for recommendations, comparing alternatives or discussing problems your products solve. "
-        "I've included links to each discussion and suggestions on how {brand} could join the conversation and reach these potential customers.\n\n"
-        "Take a look and let me know what you think. If anything needs changing or you'd like us to focus on a different audience, "
-        "just let me know and I'll refine the list.\n\n"
-        "Also, would you be open to a quick call this week? I can show you how Pigeon finds more of these opportunities and helps grow your brand's presence on Reddit.")
+# --- 1. they show interest in the list (the list starts building at the same moment)
+QUAL1 = ("Hey {first}, happy to put this together.\n\n"
+         "Before I start, just wanted to understand a little more about {brand}. Are you already using Reddit to get customers, "
+         "or is it something you haven't really explored yet?")
+# --- 2. after they answer about Reddit
+QUAL2 = "Got it. And where do most of your customers currently come from? Paid ads, influencers, organic social, or something else?"
+# --- 3. after they answer about channels
+QUAL3 = ("And what's been the bigger challenge lately? Finding new customers consistently, getting better returns from your existing channels, "
+         "or simply getting more people to discover {brand}?")
+PLAIN_YES = QUAL1  # old name kept for the cloud tasks / older code paths
+
+# --- 4. sending the list (the file goes with it)
+LIST = ("Hey {first}, I've put together the list for {brand}.\n\n"
+        "I've picked out 10 Reddit conversations where people are discussing things related to what you sell. "
+        "Thought these would be a good starting point to show you the kind of opportunities we're finding.\n\n"
+        "Have a look whenever you get a chance. Would love to know what you think.")
 
 # --- no-reply sequence (Nov 17), FU1..FU5, two days apart
 FU = [
@@ -66,10 +74,18 @@ FU = [
 ]
 
 # Markers used to recognise our own templated messages in a thread (dedupe across this agent and the cloud tasks)
-MARK_CALLBOOK = "calendly.com/aman-trypigeon"
-MARK_REMINDER = "remind you about our call at"
-MARK_PLAIN_YES = "Happy to put this together for you"
-MARK_LIST = "here's the list of Reddit conversations we found"
+# Each marker is a tuple: the current wording first, then older wordings still sitting in threads.
+MARK_CALLBOOK = ("calendly.com/aman-trypigeon",)
+MARK_REMINDER = ("quick reminder about our call", "remind you about our call at")
+MARK_PLAIN_YES = ("just wanted to understand a little more about", "Happy to put this together for you")
+MARK_QUAL1 = ("Are you already using Reddit to get customers", "Are you currently using Reddit to acquire customers")
+MARK_QUAL2 = ("where do most of your customers currently come from",)
+MARK_QUAL3 = ("what's been the bigger challenge lately",)
+MARK_LIST = ("I've put together the list for", "here's the list of Reddit conversations we found")
+
+
+def my(account: str) -> str:
+    return "my" if account == "Lakshya" else "our"
 
 
 def brand_forms(brand: str | None) -> dict:

@@ -19,6 +19,7 @@ import re
 import subprocess
 import sys
 import time
+from zoneinfo import ZoneInfo
 import traceback
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -206,17 +207,30 @@ class Agent:
             elif booked:
                 did.append("asked for a call (already booked on Calendly)")
             else:
-                tpl = T.CALLBOOK_PROPOSED if tri.get("proposed_time") else T.CALLBOOK
-                text = tpl.format(first=first, aman=self.cfg["accounts"][a]["aman"], link=T.CALENDLY)
+                when = (tri.get("time_text") or "").strip().rstrip(".?!")
+                if tri.get("proposed_time"):
+                    text = T.CALLBOOK_PROPOSED.format(time=when or "that", my=T.my(a), link=T.CALENDLY)
+                else:
+                    text = T.fill(T.CALLBOOK, first, self.brand_for(name), my=T.my(a), link=T.CALENDLY)
                 fresh = acc.msgs(c["urn"])  # re-read right before sending
                 if rules.waiting_on_us(fresh) and not rules.sent_marker(fresh, T.MARK_CALLBOOK):
                     if self._send(acc, c["urn"], text, "callbook", name):
                         did.append("call link sent")
 
-        if not dnc and tri.get("plain_yes") and self.jobs.get("plain_yes", False) and not rules.sent_marker(msgs, T.MARK_PLAIN_YES):
-            text = T.fill(T.PLAIN_YES, first, self.brand_for(name))
-            if self._send(acc, c["urn"], text, "plain_yes", name):
-                did.append("plain-yes reply sent")
+        # chat flow: interest in the list -> qualifying question 1, then 2, then 3 (the list builds meanwhile and never waits)
+        if not dnc and self.jobs.get("qual_flow", True) and not tri.get("stop") and not tri.get("needs_lakshya") \
+                and not any(x == "call link sent" for x in did) and not rules.sent_marker(msgs, T.MARK_LIST):
+            step = None
+            if tri.get("list_request") and not rules.sent_marker(msgs, T.MARK_QUAL1):
+                step = ("qual1", T.fill(T.QUAL1, first, self.brand_for(name)))
+            elif rules.last_ours_has(msgs, T.MARK_QUAL1) and not rules.sent_marker(msgs, T.MARK_QUAL2):
+                step = ("qual2", T.QUAL2)
+            elif rules.last_ours_has(msgs, T.MARK_QUAL2) and not rules.sent_marker(msgs, T.MARK_QUAL3):
+                step = ("qual3", T.fill(T.QUAL3, first, self.brand_for(name)))
+            if step:
+                fresh = acc.msgs(c["urn"])
+                if rules.waiting_on_us(fresh) and self._send(acc, c["urn"], step[1], step[0], name):
+                    did.append(f"{step[0]} question sent")
 
         if tri.get("list_request"):
             self.store.event(a, "list_request", name, new)
@@ -226,7 +240,7 @@ class Agent:
                 self.queue_list(a, c, msgs)
                 did.append("list being built")
 
-        sent_now = any(x in ("call link sent", "plain-yes reply sent") for x in did)
+        sent_now = any(x == "call link sent" or x.endswith("question sent") for x in did)
         if not dnc and not sent_now and not tri.get("stop") and self.jobs.get("auto_reply", True) and self.has_claude:
             did.append(self.auto_reply(acc, c, msgs, new, name))
 
@@ -243,7 +257,9 @@ class Agent:
     def auto_reply(self, acc, c, msgs, new, name) -> str:
         a = acc.name
         role = "Pigeon founder" if a == "Lakshya" else "on the Pigeon team"
-        p = (APP / "prompts" / "reply.md").read_text().replace("{{ACCOUNT}}", a).replace("{{ROLE}}", role) \
+        p = (APP / "prompts" / "reply.md").read_text().replace("{{FAQ}}", (APP / "prompts" / "chatflow.md").read_text()) \
+            .replace("{{ACCOUNT}}", a).replace("{{ROLE}}", role).replace("{{MY}}", T.my(a)) \
+            .replace("{{HEADLINE}}", c.get("headline", "")).replace("{{BRAND}}", self.brand_for(name) or "unknown") \
             .replace("{{THREAD}}", self.thread_text(msgs)[-6000:]).replace("{{NEW}}", new[-2000:])
         try:
             r = brain._json(brain.run(p, self.cfg.get("claude_cmd", "claude"), timeout=180))
@@ -567,9 +583,17 @@ class Agent:
                 self.store.mark("booking", x["uuid"], x)
                 self.store.event("", "call_booked", x["name"], x["start"], email=x["email"])
                 self.say("call booked", f"{x['name']} booked Aman for {rules.ist(start.timestamp() * 1000):%a %d %b, %I:%M %p} IST. {x['note'][:100]}", True)
-            mins = (start - now).total_seconds() / 60
-            if self.jobs.get("reminders", True) and 10 < mins <= 135 and not self.store.done("reminder", x["uuid"]):
-                self.remind(x)
+            if not self.jobs.get("reminders", True) or self.store.done("reminder", x["uuid"]):
+                continue
+            # the reminder says "our call tomorrow", so it goes the day before, 10am to 8pm in their time zone
+            local = now.astimezone(ZoneInfo(x.get("tz") or "Asia/Kolkata"))
+            if rules.is_tomorrow(x["start"], x.get("tz"), now):
+                if 10 <= local.hour < 20:
+                    self.remind(x)
+            elif (start - now).total_seconds() < 86400 and not self.store.done("booking_sameday", x["uuid"]):
+                self.store.mark("booking_sameday", x["uuid"], {})
+                self.store.mark("reminder", x["uuid"], {"skipped": "booked for today, no 'tomorrow' reminder possible"})
+                self.say("no reminder", f"{x['name']} booked a call for today, so the 'tomorrow' reminder can't go. Remind them yourself if needed.")
 
     def remind(self, x):
         name, first = x["name"], rules.first_name(x["name"])
