@@ -1,0 +1,124 @@
+{
+  "dry_run": false,
+  "poll_seconds": 90,
+  "keep_awake": true,
+  "claude_cmd": "claude",
+  "accounts": {
+    "Lakshya": {
+      "port": 9301,
+      "profile_dir": "~/.pigeon-live/chrome/lakshya",
+      "expect_name": "Lakshya",
+      "aman": "Aman, my cofounder"
+    },
+    "Thea": {
+      "port": 9302,
+      "profile_dir": "~/.pigeon-live/chrome/thea",
+      "expect_name": "Thea",
+      "aman": "Aman, our cofounder"
+    }
+  },
+  "jobs": {
+    "reply_alerts": true,
+    "call_links": true,
+    "reminders": true,
+    "followup_sequence": true,
+    "plain_yes": false,
+    "won_docs": false,
+    "demolists": true,
+    "reports": true,
+    "learning": true,
+    "kestrel": false,
+    "openers": true,
+    "auto_reply": true,
+    "auto_lists": true
+  },
+  "send_hours_ist": [
+    9,
+    21
+  ],
+  "gap_seconds": [
+    60,
+    150
+  ],
+  "followup_scan_ist": [
+    "10:40",
+    "17:40"
+  ],
+  "sequence_start": "2026-11-10",
+  "caps": {
+    "followups_per_account_per_day": 30,
+    "openers_per_account_per_day": 20
+  },
+  "do_not_contact": [],
+  "calendly": {
+    "token": "",
+    "user_uri": ""
+  },
+  "gmail": {
+    "address": "",
+    "app_password": "",
+    "from_name": "Lakshya from Pigeon",
+    "cc": ""
+  },
+  "ntfy_topic": "",
+  "billing": {
+    "agreement_approved": false,
+    "entity": "",
+    "address": "",
+    "tax_label": "GSTIN",
+    "tax_id": "",
+    "tax_rate": 0,
+    "currency": "USD",
+    "due_days": 7,
+    "notice_days": 7,
+    "invoice_prefix": "PGN-",
+    "first_invoice_no": 1,
+    "payment": "",
+    "default_plan": "starter",
+    "plans": {
+      "starter": {
+        "name": "Pigeon Starter",
+        "amount": 50,
+        "includes": "500 Reddit DMs, 10 posts and 100 Reddit comments a month"
+      },
+      "unlimited": {
+        "name": "Pigeon Unlimited",
+        "amount": 100,
+        "includes": "unlimited Reddit DMs, posts and comments"
+      }
+    }
+  },
+  "reports": {
+    "days": [
+      "Mon",
+      "Sat"
+    ],
+    "time_ist": "10:00",
+    "auto_send": true,
+    "team_email": ""
+  },
+  "kestrel": {
+    "cmd": "kestrel",
+    "run_at_ist": "10:15",
+    "clients": [
+      {
+        "name": "Example Client",
+        "tag": "example",
+        "mode": "find",
+        "minutes": 40,
+        "report_email": ""
+      }
+    ],
+    "demo_profile_id": null,
+    "demo_minutes": 25
+  },
+  "list_delay_min": 30,
+  "list_backlog_since": "2026-11-23",
+  "reddit": {
+    "client_id": "",
+    "client_secret": "",
+    "user_agent": "macos:pigeon-lists:1.0 (by /u/YOUR_REDDIT_USERNAME)"
+  },
+  "list_source": "kestrel",
+  "lists_auto_send": true
+}

@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pigeon live</title>
+<style>
+  :root {
+    --bg: #f6f5f2; --panel: #ffffff; --ink: #1c1b19; --muted: #77736b; --line: #e7e4dd;
+    --green: #2f8f5b; --amber: #b7791f; --red: #c0392b; --blue: #2f6fd0; --violet: #7a4fd1;
+    --chip: #f0eee9; --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #151514; --panel: #1e1e1c; --ink: #ecebe7; --muted: #9a968d; --line: #2d2c29; --chip: #2a2926; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Inter", sans-serif; }
+  header { position: sticky; top: 0; z-index: 5; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(8px);
+           border-bottom: 1px solid var(--line); padding: 14px 24px; display: flex; align-items: center; gap: 14px; }
+  h1 { font-size: 16px; margin: 0; letter-spacing: -0.01em; }
+  .pulse { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); flex: none; }
+  .pulse.on { background: var(--green); box-shadow: 0 0 0 0 rgba(47,143,91,.5); animation: p 1.8s infinite; }
+  .pulse.stale { background: var(--amber); }
+  @keyframes p { 70% { box-shadow: 0 0 0 9px rgba(47,143,91,0); } 100% { box-shadow: 0 0 0 0 rgba(47,143,91,0); } }
+  .now { color: var(--muted); flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .now b { color: var(--ink); font-weight: 600; }
+  .tag { font-size: 11px; padding: 2px 8px; border-radius: 99px; background: var(--chip); color: var(--muted); }
+  main { padding: 20px 24px 60px; display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 20px; max-width: 1500px; margin: 0 auto; }
+  @media (max-width: 1000px) { main { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+  .card h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 12px; font-weight: 600; }
+  .row { display: grid; gap: 12px; }
+  .accts { grid-template-columns: 1fr 1fr; }
+  .acct .name { font-weight: 600; font-size: 15px; display: flex; align-items: center; gap: 8px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+  .acct .sub { color: var(--muted); font-size: 12.5px; margin-top: 4px; }
+  .stats { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; }
+  @media (max-width: 700px) { .stats { grid-template-columns: repeat(3, 1fr); } .accts { grid-template-columns: 1fr; } }
+  .stat { background: var(--chip); border-radius: 10px; padding: 10px 12px; }
+  .stat .n { font-size: 22px; font-weight: 650; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+  .stat .l { font-size: 11.5px; color: var(--muted); }
+  .filters { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+  .filters button { border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 99px; padding: 4px 11px; font: inherit; font-size: 12.5px; cursor: pointer; }
+  .filters button.on { background: var(--ink); color: var(--panel); border-color: var(--ink); }
+  .feed { display: flex; flex-direction: column; }
+  .ev { display: grid; grid-template-columns: 62px 92px 1fr; gap: 10px; padding: 10px 2px; border-top: 1px solid var(--line); cursor: pointer; }
+  .ev:first-child { border-top: none; }
+  .ev .t { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; padding-top: 2px; }
+  .k { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; height: fit-content; text-align: center; white-space: nowrap; }
+  .k.send { background: color-mix(in srgb, var(--green) 15%, transparent); color: var(--green); }
+  .k.in { background: color-mix(in srgb, var(--blue) 15%, transparent); color: var(--blue); }
+  .k.warn { background: color-mix(in srgb, var(--red) 14%, transparent); color: var(--red); }
+  .k.info { background: var(--chip); color: var(--muted); }
+  .k.list { background: color-mix(in srgb, var(--violet) 15%, transparent); color: var(--violet); }
+  .ev .who { font-weight: 600; }
+  .ev .who span { font-weight: 400; color: var(--muted); font-size: 12px; margin-left: 6px; }
+  .ev .msg { color: var(--muted); white-space: pre-wrap; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 2px; }
+  .ev.open .msg { -webkit-line-clamp: unset; color: var(--ink); }
+  .needs .item { padding: 9px 0; border-top: 1px solid var(--line); }
+  .needs .item:first-of-type { border-top: none; }
+  .needs .item b { display: block; }
+  .needs .item small { color: var(--muted); white-space: pre-wrap; }
+  .empty { color: var(--muted); font-size: 13px; }
+  .q .item { display: flex; justify-content: space-between; gap: 8px; padding: 7px 0; border-top: 1px solid var(--line); font-size: 13px; }
+  .q .item:first-of-type { border-top: none; }
+  .q .running { color: var(--green); font-weight: 600; }
+  a { color: var(--blue); text-decoration: none; }
+  pre { font-family: var(--mono); font-size: 11.5px; margin: 0; white-space: pre-wrap; max-height: 420px; overflow: auto; color: var(--muted); }
+  details summary { cursor: pointer; color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .06em; font-weight: 600; }
+  .side { display: flex; flex-direction: column; gap: 20px; }
+  .left { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+</style>
+</head>
+<body>
+<header>
+  <div class="pulse" id="pulse"></div>
+  <h1>Pigeon live</h1>
+  <div class="now" id="now">connecting…</div>
+  <span class="tag" id="mode"></span>
+</header>
+<main>
+  <div class="left">
+    <div class="row accts" id="accts"></div>
+    <div class="card"><h2>Today</h2><div class="stats" id="stats"></div></div>
+    <div class="card">
+      <h2>Everything that happened</h2>
+      <div class="filters" id="filters"></div>
+      <div class="feed" id="feed"></div>
+    </div>
+    <div class="card"><details><summary>Raw log</summary><pre id="log"></pre></details></div>
+  </div>
+  <div class="side">
+    <div class="card needs"><h2>Needs you</h2><div id="needs"></div></div>
+    <div class="card q"><h2>Queue</h2><div id="queue"></div></div>
+    <div class="card q"><h2>Lists sent</h2><div id="lists"></div></div>
+  </div>
+</main>
+<script>
+const KIND = {
+  opener: ['Opener', 'send'], reply: ['Replied', 'send'], callbook: ['Call link', 'send'], reminder: ['Reminder', 'send'],
+  plain_yes: ['Plain yes', 'send'], list: ['List sent', 'list'], docs_sent: ['Invoice', 'send'],
+  FU1: ['FU1', 'send'], FU2: ['FU2', 'send'], FU3: ['FU3', 'send'], FU4: ['FU4', 'send'], FU5: ['FU5', 'send'],
+  reply_in: ['They wrote', 'in'], list_request: ['Wants list', 'list'], call_booked: ['Booked', 'in'], won: ['Won', 'list'],
+  flag: ['Needs you', 'warn'], send_failed: ['Failed', 'warn'], blocked: ['Paused', 'warn'], list_failed: ['List failed', 'warn'],
+  opener_skipped: ['Skipped', 'info'], list_waiting: ['Needs raw list', 'list'], client_run: ['Kestrel', 'info'], demolist_ready: ['List ready', 'list'],
+};
+const GROUPS = { all: () => true, sent: k => KIND[k] && KIND[k][1] === 'send' || k === 'list', in: k => ['reply_in','list_request','call_booked','won'].includes(k),
+                 lists: k => ['list','list_request','list_failed','demolist_ready'].includes(k), problems: k => KIND[k] && KIND[k][1] === 'warn' };
+let filter = 'all', acctFilter = 'all', open = new Set();
+
+const fmt = ts => new Date(ts * 1000).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' });
+const day = ts => new Date(ts * 1000).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' });
+const ago = s => s < 60 ? `${Math.round(s)}s ago` : s < 3600 ? `${Math.round(s / 60)}m ago` : `${Math.round(s / 3600)}h ago`;
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+function kindOf(e) { return e.kind === 'reply' && e.extra && e.extra.triage ? 'reply_in' : e.kind; }
+
+function render(s) {
+  const now = s.now || {}, st = s.status || {};
+  const fresh = now.at ? (s.server_time - now.at) : 9999;
+  document.getElementById('pulse').className = 'pulse ' + (fresh < 300 ? 'on' : 'stale');
+  document.getElementById('now').innerHTML = now.text ? `<b>${esc(now.text)}</b> · ${ago(fresh)}` : 'waiting for the agent…';
+  document.getElementById('mode').textContent = st.dry_run ? 'DRY RUN' : (st.calendly ? 'live' : 'live · Calendly off');
+
+  // accounts
+  const lastSend = {};
+  for (const e of s.events) if (KIND[kindOf(e)] && KIND[kindOf(e)][1] === 'send' && !(e.account in lastSend)) lastSend[e.account] = e;
+  document.getElementById('accts').innerHTML = Object.entries(st.accounts || {}).map(([a, v]) => {
+    const paused = v.paused_until && v.paused_until * 1000 > Date.now();
+    const login = v.login === false;
+    const color = paused ? 'var(--red)' : login ? 'var(--amber)' : 'var(--green)';
+    const label = paused ? `paused until ${fmt(v.paused_until)}` : login ? 'not signed in' : 'working';
+    const ls = lastSend[a];
+    return `<div class="card acct"><div class="name"><span class="dot" style="background:${color}"></span>${esc(a)}</div>
+      <div class="sub">${label} · ${v.fu_queue || 0} follow-ups queued</div>
+      <div class="sub">${ls ? `last sent: ${esc((KIND[kindOf(ls)] || [ls.kind])[0])} to ${esc(ls.name)}, ${ago(s.server_time - ls.at)}` : 'nothing sent yet'}</div></div>`;
+  }).join('');
+
+  // today
+  const c = s.counts, fu = ['FU1','FU2','FU3','FU4','FU5'].reduce((n, k) => n + (c[k] || 0), 0);
+  const stats = [['Openers', c.opener], ['Replies in', c.reply_in], ['Replies sent', c.reply_out], ['Follow-ups', fu], ['Lists sent', c.list], ['Call links', c.callbook]];
+  document.getElementById('stats').innerHTML = stats.map(([l, n]) => `<div class="stat"><div class="n">${n || 0}</div><div class="l">${l}</div></div>`).join('');
+
+  // filters
+  const accts = ['all', ...Object.keys(st.accounts || {})];
+  document.getElementById('filters').innerHTML =
+    Object.keys(GROUPS).map(g => `<button data-f="${g}" class="${g === filter ? 'on' : ''}">${g === 'all' ? 'All' : g === 'sent' ? 'Sent' : g === 'in' ? 'Incoming' : g === 'lists' ? 'Lists' : 'Problems'}</button>`).join('') +
+    '<span style="width:12px"></span>' + accts.map(a => `<button data-a="${a}" class="${a === acctFilter ? 'on' : ''}">${a === 'all' ? 'Both accounts' : esc(a)}</button>`).join('');
+
+  // feed
+  const evs = s.events.filter(e => GROUPS[filter](kindOf(e)) && (acctFilter === 'all' || e.account === acctFilter));
+  let lastDay = '';
+  document.getElementById('feed').innerHTML = evs.length ? evs.map(e => {
+    const k = kindOf(e), [label, cls] = KIND[k] || [e.kind, 'info'];
+    const tri = e.extra && e.extra.triage;
+    let body = e.text || '';
+    if (tri && tri.summary) body = `${tri.summary}\n\n“${e.text}”`;
+    if (e.extra && e.extra.reason) body += `\n\n${e.extra.reason}`;
+    if (e.extra && e.extra.err) body += `\n\n${e.extra.status || ''} ${e.extra.err}`;
+    const id = e.at + e.kind + e.name, d = day(e.at);
+    const sep = d !== lastDay ? (lastDay = d, '') : '';
+    return `<div class="ev ${open.has(id) ? 'open' : ''}" data-id="${esc(id)}"><div class="t">${fmt(e.at)}<br>${d}</div>
+      <div class="k ${cls}">${esc(label)}</div>
+      <div><div class="who">${esc(e.name || '—')}<span>${esc(e.account || '')}</span></div><div class="msg">${esc(body)}</div></div></div>`;
+  }).join('') : '<div class="empty">Nothing here yet.</div>';
+
+  // needs you
+  const needs = s.events.filter(e => ['flag', 'send_failed', 'blocked', 'list_failed'].includes(e.kind) && e.at > s.server_time - 2 * 86400).slice(0, 12);
+  const logins = Object.entries(st.accounts || {}).filter(([a, v]) => v.login === false);
+  document.getElementById('needs').innerHTML = (logins.map(([a]) => `<div class="item"><b>${esc(a)} window not signed in</b><small>Sign in to LinkedIn in that Chrome window.</small></div>`).join('') +
+    needs.map(e => `<div class="item"><b>${esc(e.name || e.account)} · ${esc((KIND[e.kind] || [e.kind])[0])}</b><small>${fmt(e.at)} · ${esc(e.account)}\n${esc((e.extra && e.extra.reason) || e.text || (e.extra && e.extra.err) || '')}</small></div>`).join(''))
+    || '<div class="empty">Nothing waiting on you.</div>';
+
+  // queue
+  const r = s.running;
+  const q = (s.jobs || []).slice().sort((a, b) => a.due - b.due);
+  const jl = j => j.type === 'demolist' ? 'Build from your raw list' : j.type === 'list' ? 'Build list' : j.type === 'opener' ? 'Check site + opener' : j.type === 'list_send' ? 'Send list' : 'Send opener';
+  const waits = (s.waiting || []).map(w => `<div class="item"><span>Needs your raw list: ${esc(w.name)}${w.brand ? ' · ' + esc(w.brand) : ''}</span><span style="color:var(--muted)">${esc(w.acct)}</span></div>`).join('');
+  document.getElementById('queue').innerHTML = waits + (r ? `<div class="item"><span class="running">● ${jl(r)}: ${esc(r.name)}</span><span>${esc(r.acct)}</span></div>` : '') +
+    (q.map(j => `<div class="item"><span>${jl(j)}: ${esc(j.name)}</span><span style="color:var(--muted)">${j.due > s.server_time ? 'at ' + fmt(j.due) : 'next'}</span></div>`).join('') ||
+     (r || waits ? '' : '<div class="empty">Empty.</div>'));
+
+  document.getElementById('lists').innerHTML = s.lists.length ? s.lists.map(l =>
+    `<div class="item"><a href="/file?name=${encodeURIComponent(l.name)}">${esc(l.name.replace(' Demo List.xlsx', ''))}</a><span style="color:var(--muted)">${day(l.at)} ${fmt(l.at)}</span></div>`).join('')
+    : '<div class="empty">None yet.</div>';
+
+  document.getElementById('log').textContent = s.log.slice().reverse().join('\n');
+}
+
+document.addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (b && b.dataset.f) { filter = b.dataset.f; tick(); return; }
+  if (b && b.dataset.a) { acctFilter = b.dataset.a; tick(); return; }
+  const ev = e.target.closest('.ev');
+  if (ev) { const id = ev.dataset.id; open.has(id) ? open.delete(id) : open.add(id); ev.classList.toggle('open'); }
+});
+
+let last = null;
+async function tick() {
+  try {
+    const r = await fetch('/api/state', { cache: 'no-store' });
+    last = await r.json();
+    if (last.error) throw new Error(last.error);
+    render(last);
+  } catch (e) {
+    document.getElementById('pulse').className = 'pulse';
+    document.getElementById('now').innerHTML = `<b>agent not reachable</b> · is it running? (pigeon status)`;
+  }
+}
+tick();
+setInterval(tick, 3000);
+</script>
+</body>
+</html>

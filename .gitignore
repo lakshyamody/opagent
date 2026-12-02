@@ -1,0 +1,7 @@
+# private: never commit
+config.json
+data/targets.json
+*.db
+*.log
+__pycache__/
+.pytest_cache/
