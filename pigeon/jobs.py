@@ -186,7 +186,10 @@ def demolists(agent) -> None:
                     if rules.sent_marker(msgs, T.MARK_LIST, now_cut(30)):
                         sent = True
                         break
-                    text = T.fill(T.LIST, rules.first_name(c["first"]), brand)
+                    text = T.fill(T.LIST, rules.first_name(f"{c['first']} {c['last']}"), brand)
+                    n = _rows(f)
+                    if n:  # say how many conversations the file really has
+                        text = text.replace("picked out 10 Reddit conversations", f"picked out {n} Reddit conversations")
                     if agent._send(acc, c["urn"], text, "list", t["name"], file=str(f)):
                         sent = True
                     break
@@ -195,6 +198,15 @@ def demolists(agent) -> None:
         if sent:
             shutil.move(str(f), str(base / "sent" / f.name))
             agent.say("list sent", f"{f.name} sent to {t['name']}.")
+
+
+def _rows(path) -> int:
+    try:
+        from openpyxl import load_workbook
+        ws = load_workbook(str(path), read_only=True).active
+        return sum(1 for r in ws.iter_rows(min_row=2, values_only=True) if any(v not in (None, "") for v in r))
+    except Exception:
+        return 0
 
 
 def demolist_done(agent, job: dict, res: dict) -> None:
