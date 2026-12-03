@@ -192,6 +192,7 @@ def demolists(agent) -> None:
                         text = text.replace("picked out 10 Reddit conversations", f"picked out {n} Reddit conversations")
                     if agent._send(acc, c["urn"], text, "list", t["name"], file=str(f)):
                         sent = True
+                        agent.sheet_list_sent(a, t["name"], f.name, n, brand)
                     break
             if sent:
                 break

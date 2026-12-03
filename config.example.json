@@ -120,5 +120,9 @@
     "user_agent": "macos:pigeon-lists:1.0 (by /u/YOUR_REDDIT_USERNAME)"
   },
   "list_source": "kestrel",
-  "lists_auto_send": true
+  "lists_auto_send": true,
+  "sheet": {
+    "url": "",
+    "secret": ""
+  }
 }

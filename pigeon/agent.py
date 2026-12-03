@@ -24,7 +24,7 @@ import traceback
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import brain, rules, templates as T
+from . import brain, rules, sheet, templates as T
 from .services import Calendly, notify, send_email, upcoming_calls
 from .store import Store
 
@@ -247,12 +247,52 @@ class Agent:
         if tri.get("won"):
             did.append(self.won(acc, c, msgs, name))
 
+        if not dnc or tri.get("stop"):
+            self.sheet_reply(a, name, new, tri, did)
+
         head = f"{name} ({a})"
         body = (tri.get("summary") or new)[:200]
         if did:
             body += "\n-> " + "; ".join(did)
         if self.jobs.get("reply_alerts", True):
             self.say(head, body, urgent=bool(tri.get("won") or tri.get("call_request") or tri.get("needs_lakshya")))
+
+    def target(self, name: str) -> dict:
+        n = rules.norm(name)
+        return next((t for t in self.targets if rules.norm(t.get("name")) == n), {})
+
+    def sheet_reply(self, a, name, new, tri, did):
+        """One row per reply in Lakshya's replies sheet: prospects on our lists, or anyone asking for a list or a call."""
+        t = self.target(name)
+        if not (t or tri.get("list_request") or tri.get("call_request")):
+            return
+        msg = " ".join(new.split())[:180]
+        latest = f"{sheet.stamp()}: '{msg}'"
+        done = [x for x in did if x and x != "no reply needed"]
+        if done:
+            latest += " -> " + "; ".join(done)[:200]
+        yes = ""
+        if tri.get("stop"):
+            nxt, yes = "Stop: not interested", "No"
+        elif "call link sent" in did:
+            nxt, yes = "Wait for their booking on Aman's Calendly", "Yes"
+        elif tri.get("call_request"):
+            nxt, yes = "Book the call with Aman", "Yes"
+        elif any(x.startswith("NEEDS YOU") for x in did) or (tri.get("needs_lakshya") and not any(x.startswith("replied") for x in did)):
+            nxt = "Lakshya replies"
+        elif tri.get("list_request"):
+            nxt, yes = "List being built (Lakshya's demo-list process)", "Yes"
+        else:
+            nxt = "Agent handling"
+        icp = ", ".join(x for x in (t.get("sells"), t.get("country")) if x)
+        sheet.push(self.cfg, {"account": a, "founder": name, "company": t.get("company") or self.brand_for(name),
+                              "icp": icp, "latest": latest, "next": nxt, "yes": yes})
+
+    def sheet_list_sent(self, a, name, file_name, count, brand=""):
+        n = f", {count} threads" if count else ""
+        sheet.push(self.cfg, {"account": a, "founder": name, "company": brand,
+                              "latest": f"List sent {sheet.stamp()} ({file_name}{n}) from {a} with list message",
+                              "next": "Wait for feedback; book call with Aman", "yes": "Yes"})
 
     def auto_reply(self, acc, c, msgs, new, name) -> str:
         a = acc.name
@@ -396,6 +436,7 @@ class Agent:
             return
         text = T.fill(T.LIST, rules.first_name(job.get("name") or job["first"]), res.get("brand") or job.get("brand"))
         if self._send(acc, job["urn"], text, "list", name, file=res["path"]):
+            self.sheet_list_sent(acc.name, name, Path(res["path"]).name, res.get("count"), res.get("brand") or job.get("brand", ""))
             self.store.set("list_users", (self.store.get("list_users") or []) + res.get("users", []))
             self.say("list sent", f"{name} ({a}): {res.get('count')} threads for {res.get('brand') or 'them'}.\n{res.get('verdict', '')[:300]}")
 

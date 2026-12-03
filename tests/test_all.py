@@ -372,3 +372,15 @@ def test_make_list_kestrel(tmp_path, monkeypatch):
     res = worker.make_list({"name": "Rohan Gandhi", "brand": "Oh! G Snack", "website": "https://ohgsnack.com", "out_dir": str(tmp_path / "sent"), "thread": ""},
                            {"list_source": "kestrel", "kestrel": {"demo_profile_id": 7}})
     assert res["count"] == 11 and [c[0] for c in calls] == ["agent"] * 5
+
+
+def test_replies_go_to_the_sheet(agent, monkeypatch):
+    import pigeon.agent as A
+    rows = []
+    monkeypatch.setattr(A.sheet, "push", lambda cfg, row: rows.append(row))
+    agent.has_claude = True
+    monkeypatch.setattr(A.brain, "triage", lambda *a, **k: {"list_request": True, "plain_yes": True, "summary": "yes"})
+    th = {"u11": thread("u11", "Neha", "Shah", [{"mine": True, "ago_h": 30, "text": "opener"}, {"mine": False, "ago_h": 0.1, "text": "yes please"}])}
+    agent.check_inbox(FakeAcc("Lakshya", th))
+    assert rows and rows[0]["founder"] == "Neha Shah" and rows[0]["yes"] == "Yes"
+    assert "yes please" in rows[0]["latest"] and "qual1 question sent" in rows[0]["latest"]
