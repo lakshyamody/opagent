@@ -24,7 +24,7 @@ import traceback
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import brain, rules, sheet, templates as T
+from . import brain, mail, rules, sheet, templates as T
 from .services import Calendly, notify, send_email, upcoming_calls
 from .store import Store
 
@@ -247,6 +247,12 @@ class Agent:
         if tri.get("won"):
             did.append(self.won(acc, c, msgs, name))
 
+        addr = mail.find_email(new)
+        if addr and not dnc:
+            self.store.set(f"email:{a}:{c['urn']}", addr)
+            lf = self.store.get(f"listfile:{a}:{c['urn']}")
+            if lf and not self.store.done("list_emailed", f"{a}:{c['urn']}"):
+                did.append(self.email_list(a, c["urn"], name, lf))
         if not dnc or tri.get("stop"):
             self.sheet_reply(a, name, new, tri, did)
 
@@ -287,6 +293,34 @@ class Agent:
         icp = ", ".join(x for x in (t.get("sells"), t.get("country")) if x)
         sheet.push(self.cfg, {"account": a, "founder": name, "company": t.get("company") or self.brand_for(name),
                               "icp": icp, "latest": latest, "next": nxt, "yes": yes})
+
+    def email_list(self, a, urn, name, lf: dict) -> str:
+        """Email a sent list to the address they gave us (once). lf = {"path", "brand", "count"}."""
+        to = self.store.get(f"email:{a}:{urn}")
+        c = self.cfg.get("composio") or {}
+        if not to or not c.get("api_key") or not c.get("email_lists"):
+            return ""
+        if self.store.done("list_emailed", f"{a}:{urn}"):
+            return "list already emailed"
+        subject, body = mail.list_email(rules.first_name(name), lf.get("brand", ""), lf.get("count"), a)
+        try:
+            mail.send(self.cfg, to, subject, body, lf.get("path"))
+        except Exception as e:
+            self.say("email failed", f"{name}: list to {to} not sent ({str(e)[:150]})", urgent=True)
+            return f"email to {to} failed"
+        self.store.mark("list_emailed", f"{a}:{urn}", {"to": to})
+        self.store.event(a, "email", name, f"list emailed to {to}: {Path(lf.get('path', '')).name}")
+        sheet.push(self.cfg, {"account": a, "founder": name, "latest": f"{sheet.stamp()}: list emailed to {to}"})
+        return f"list emailed to {to}"
+
+    def after_list_sent(self, a, urn, name, path, count, brand="", keep=""):
+        """path: where the file is now; keep: where it will live afterwards (approved lists move to sent/)."""
+        lf = {"path": str(path), "count": count, "brand": brand}
+        self.store.set(f"listfile:{a}:{urn}", dict(lf, path=keep or str(path)))
+        self.sheet_list_sent(a, name, Path(path).name, count, brand)
+        r = self.email_list(a, urn, name, lf)
+        if r:
+            log.info("%s: %s", name, r)
 
     def sheet_list_sent(self, a, name, file_name, count, brand=""):
         n = f", {count} threads" if count else ""
@@ -436,7 +470,7 @@ class Agent:
             return
         text = T.fill(T.LIST, rules.first_name(job.get("name") or job["first"]), res.get("brand") or job.get("brand"))
         if self._send(acc, job["urn"], text, "list", name, file=res["path"]):
-            self.sheet_list_sent(acc.name, name, Path(res["path"]).name, res.get("count"), res.get("brand") or job.get("brand", ""))
+            self.after_list_sent(acc.name, job["urn"], name, res["path"], res.get("count"), res.get("brand") or job.get("brand", ""))
             self.store.set("list_users", (self.store.get("list_users") or []) + res.get("users", []))
             self.say("list sent", f"{name} ({a}): {res.get('count')} threads for {res.get('brand') or 'them'}.\n{res.get('verdict', '')[:300]}")
 
@@ -850,6 +884,16 @@ class Agent:
             if ok:
                 sheet.push(self.cfg, {"account": a, "founder": name,
                                       "latest": f"{sheet.stamp()}: we replied: '{' '.join(text.split())[:150]}'"})
+        for item in cmd.get("emails", []):
+            # {"to", "subject", "body", "file"?, "name"?}: sent once, from Lakshya's Gmail
+            try:
+                mail.send(self.cfg, item["to"], item.get("subject", ""), item.get("body", ""), item.get("file"))
+                self.store.event("Lakshya", "email", item.get("name") or item["to"], f"{item.get('subject', '')} -> {item['to']}")
+                if item.get("name"):
+                    sheet.push(self.cfg, {"founder": item["name"], "latest": f"{sheet.stamp()}: emailed {item['to']}: {item.get('subject', '')}"})
+                done.append(f"email to {item['to']}: sent")
+            except Exception as e:
+                done.append(f"email to {item.get('to')}: failed ({str(e)[:120]})")
         f.rename(HOME / f"control.done-{int(time.time())}.json")
         self.say("control file done", "; ".join(done) or "nothing to do")
 

@@ -127,6 +127,8 @@
   },
   "composio": {
     "api_key": "",
-    "sheets_account": ""
+    "sheets_account": "",
+    "gmail_from": "lakshyamody@gmail.com",
+    "email_lists": false
   }
 }

@@ -407,3 +407,20 @@ def test_sheet_flush_updates_and_adds(tmp_path, monkeypatch):
     assert sent["Untitled!F2"] == "new" and sent["Untitled!E2"] == "tea" and sent["Untitled!B3"] == "Neha Shah"
     assert (tmp_path / "sheet_outbox.offset").read_text() == "2"
     assert sheet.flush({"composio": {"api_key": "k"}}, tmp_path) == ""
+
+
+def test_email_given_after_list_sends_it(agent, monkeypatch, tmp_path):
+    import pigeon.agent as A
+    sent = []
+    monkeypatch.setattr(A.mail, "send", lambda cfg, to, subj, body, file=None: sent.append((to, subj, file)))
+    monkeypatch.setattr(A.sheet, "push", lambda *a, **k: None)
+    agent.cfg["composio"] = {"api_key": "k", "email_lists": True}
+    agent.has_claude = True
+    monkeypatch.setattr(A.brain, "triage", lambda *a, **k: {"summary": "email"})
+    monkeypatch.setattr(A.brain, "run", lambda *a, **k: '{"action":"none","text":"","reason":""}')
+    agent.store.set("listfile:Lakshya:u12", {"path": str(tmp_path / "Naya Demo List.xlsx"), "brand": "Naya", "count": 7})
+    th = {"u12": thread("u12", "Neha", "Shah", [{"mine": True, "ago_h": 30, "text": "list"}, {"mine": False, "ago_h": 0.1, "text": "pls mail it to neha@naya.in"}])}
+    agent.check_inbox(FakeAcc("Lakshya", th))
+    assert sent and sent[0][0] == "neha@naya.in" and sent[0][1] == "Reddit conversations for Naya"
+    agent.check_inbox(FakeAcc("Lakshya", th))
+    assert len(sent) == 1
