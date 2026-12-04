@@ -13,7 +13,7 @@ import re
 import urllib.request
 from pathlib import Path
 
-from . import sheet, templates as T
+from . import composio, sheet, templates as T
 
 log = logging.getLogger("pigeon")
 EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
@@ -32,6 +32,12 @@ def _gmail_account(cfg: dict) -> str:
         return c["gmail_account"]
     if want in _acct_cache:
         return _acct_cache[want]
+    if composio.is_consumer(c["api_key"]):
+        for a in composio.accounts(c["api_key"], "gmail"):
+            if a["email"] == want:
+                _acct_cache[want] = a["id"]
+                return a["id"]
+        raise RuntimeError(f"no active Gmail connection for {want} on Composio")
     out = sheet._call(c["api_key"], "/api/v3/connected_accounts?toolkit_slugs=gmail&statuses=ACTIVE&limit=50", method="GET")
     for x in out.get("items", []):
         if want in json.dumps(x).lower():
@@ -64,8 +70,13 @@ def send(cfg: dict, to: str, subject: str, body: str, file: str | None = None) -
         log.info("DRY RUN email to %s: %s", to, subject)
         return
     acct = _gmail_account(cfg)
-    args = {"recipient_email": to, "subject": subject, "body": body, "is_html": False,
-            "from_email": c.get("gmail_from") or "lakshyamody@gmail.com"}
+    args = {"recipient_email": to, "subject": subject, "body": body, "is_html": False}
+    if composio.is_consumer(c["api_key"]):
+        if file:
+            composio.send_with_attachment(c["api_key"], acct, args, file)
+        else:
+            composio.execute(c["api_key"], "GMAIL_SEND_EMAIL", args, acct)
+        return
     if file:
         args["attachment"] = _upload(c["api_key"], Path(file))
     sheet._tool(c["api_key"], acct, "GMAIL_SEND_EMAIL", args)

@@ -1,7 +1,7 @@
 """Keeps Lakshya's Google Sheet ("Pigeon replies - Lakshya + Thea LinkedIn") up to date.
 
-Default (no setup): every event is appended to ~/Pigeon/sheet_outbox.jsonl, and an hourly Claude
-scheduled task copies new lines into the sheet (it keeps its place in ~/Pigeon/sheet_outbox.offset).
+Every event is appended to ~/Pigeon/sheet_outbox.jsonl; with "composio": {"api_key"} set, the agent copies new
+lines into the sheet every 10 minutes (it keeps its place in ~/Pigeon/sheet_outbox.offset).
 Optional: if "sheet": {"url", "secret"} points at the Apps Script web app (apps_script/replies_sheet.gs),
 rows are posted straight away instead.
 """
@@ -13,6 +13,8 @@ import threading
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+from . import composio
 
 log = logging.getLogger("pigeon")
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -72,6 +74,8 @@ def _call(key: str, path: str, body: dict | None = None, method: str = "POST") -
 
 
 def _tool(key: str, acct: str, slug: str, args: dict) -> dict:
+    if composio.is_consumer(key):
+        return composio.execute(key, slug, args, acct)
     out = _call(key, f"/api/v3.1/tools/execute/{slug}", {"connected_account_id": acct, "arguments": args})
     if out.get("successful") is False or out.get("error"):
         raise RuntimeError(f"{slug}: {str(out.get('error'))[:200]}")
@@ -80,6 +84,8 @@ def _tool(key: str, acct: str, slug: str, args: dict) -> dict:
 
 
 def _accounts(key: str) -> list:
+    if composio.is_consumer(key):
+        return [a["id"] for a in composio.accounts(key, "googlesheets")]
     out = _call(key, "/api/v3/connected_accounts?toolkit_slugs=googlesheets&statuses=ACTIVE&limit=20", method="GET")
     return [x.get("id") for x in out.get("items", []) if x.get("id")]
 
