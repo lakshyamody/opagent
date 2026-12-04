@@ -772,7 +772,8 @@ class Agent:
 
     # ------------------------------------------------------------------ control file (~/Pigeon/control.json)
     def control(self):
-        """{"remove_lists": ["Name"], "add_lists": [{"name": "Name", "acct": "Lakshya"}]} -> applied once, then renamed."""
+        """~/Pigeon/control.json, applied once then renamed:
+        {"remove_lists": ["Name"], "add_lists": [{"name", "acct"}], "messages": [{"name", "acct", "text"}]}"""
         f = HOME / "control.json"
         if not f.exists():
             return
@@ -804,8 +805,28 @@ class Agent:
             self.store.set("lists_removed", [x for x in (self.store.get("lists_removed") or []) if x != rules.norm(name)])
             self.queue_list(a, c, acc.msgs(c["urn"]), delay_min=0, src="manual")
             done.append(f"{name}: queued")
+        for item in cmd.get("messages", []):
+            # {"name": "Full Name", "acct": "Lakshya", "text": "..."}: sent only if their message is still the last one
+            name, a, text = item["name"], item.get("acct", "Lakshya"), item.get("text", "").strip()
+            acc = self.ready(a)
+            if not acc or not text:
+                done.append(f"{name}: {a} not ready" if text else f"{name}: no text")
+                continue
+            hit = [c for c in acc.convs(now_ms() - 90 * 86400000, max_pages=15) if rules.norm(f"{c['first']} {c['last']}") == rules.norm(name)]
+            if not hit:
+                done.append(f"{name}: no conversation found on {a}")
+                continue
+            msgs = acc.msgs(hit[0]["urn"])
+            if not rules.waiting_on_us(msgs) and not item.get("force"):
+                done.append(f"{name}: skipped, we already spoke last")
+                continue
+            ok = self._send(acc, hit[0]["urn"], text, "manual", name)
+            done.append(f"{name}: {'sent' if ok else 'send failed'}")
+            if ok:
+                sheet.push(self.cfg, {"account": a, "founder": name,
+                                      "latest": f"{sheet.stamp()}: we replied: '{' '.join(text.split())[:150]}'"})
         f.rename(HOME / f"control.done-{int(time.time())}.json")
-        self.say("queue updated", "; ".join(done) or "nothing to do")
+        self.say("control file done", "; ".join(done) or "nothing to do")
 
     # ------------------------------------------------------------------ loop
     def cycle(self):

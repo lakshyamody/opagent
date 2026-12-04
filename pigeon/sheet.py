@@ -1,8 +1,9 @@
 """Keeps Lakshya's Google Sheet ("Pigeon replies - Lakshya + Thea LinkedIn") up to date.
 
-The sheet runs a small Apps Script web app (apps_script/replies_sheet.gs). The agent POSTs one row per
-event; the script updates that founder's row (matched on the Founder column) or adds a new one.
-Config: "sheet": {"url": "<web app URL>", "secret": "<same secret as in the script>"}.
+Default (no setup): every event is appended to ~/Pigeon/sheet_outbox.jsonl, and an hourly Claude
+scheduled task copies new lines into the sheet (it keeps its place in ~/Pigeon/sheet_outbox.offset).
+Optional: if "sheet": {"url", "secret"} points at the Apps Script web app (apps_script/replies_sheet.gs),
+rows are posted straight away instead.
 """
 from __future__ import annotations
 
@@ -11,6 +12,7 @@ import logging
 import threading
 import urllib.request
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 log = logging.getLogger("pigeon")
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -24,7 +26,15 @@ def stamp() -> str:
 def push(cfg: dict, row: dict) -> None:
     """row: account, founder, company?, website?, icp?, latest, next, yes? (only founder is required)."""
     s = cfg.get("sheet") or {}
-    if not s.get("url") or not row.get("founder"):
+    if not row.get("founder") or cfg.get("dry_run"):
+        return
+    if not s.get("url"):
+        try:
+            out = Path(cfg.get("home", "~/Pigeon")).expanduser() / "sheet_outbox.jsonl"
+            with open(out, "a", encoding="utf-8") as f:
+                f.write(json.dumps(dict(row, at=datetime.now(IST).isoformat(timespec="minutes")), ensure_ascii=False) + "\n")
+        except Exception as e:
+            log.warning("sheet outbox: %s", e)
         return
     body = json.dumps(dict(row, secret=s.get("secret", ""))).encode()
 
