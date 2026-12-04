@@ -395,7 +395,9 @@ def test_sheet_flush_updates_and_adds(tmp_path, monkeypatch):
     monkeypatch.setattr(sheet, "_accounts", lambda key: ["ca_1"])
     def tool(key, acct, slug, args):
         if slug == "GOOGLESHEETS_BATCH_GET":
-            return {"valueRanges": [{"values": rows}]}
+            if "A1:" not in args["ranges"][0]:
+                return {"valueRanges": [{}, {}]}
+            return {"valueRanges": [{"values": [r[:3] for r in rows]}, {"values": [r[4:5] for r in rows]}]}
         sent.update({d["range"]: d["values"][0][0] for d in args["data"]})
         return {}
     monkeypatch.setattr(sheet, "_tool", tool)

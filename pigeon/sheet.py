@@ -91,9 +91,28 @@ def _accounts(key: str) -> list:
 
 
 def _read(key: str, acct: str) -> list:
-    d = _tool(key, acct, "GOOGLESHEETS_BATCH_GET", {"spreadsheet_id": SHEET_ID, "ranges": [f"{TAB}!A1:H3000"]})
-    vr = (d.get("valueRanges") or [{}])[0]
-    return vr.get("values") or []
+    """All rows, columns A-C and E (what matching needs), read in blocks so each reply stays small."""
+    rows, start = [], 1
+    while start <= 3000:
+        end = start + 199
+        d = _tool(key, acct, "GOOGLESHEETS_BATCH_GET", {"spreadsheet_id": SHEET_ID,
+                                                        "ranges": [f"{TAB}!A{start}:C{end}", f"{TAB}!E{start}:E{end}"]})
+        vrs = d.get("valueRanges")
+        if not isinstance(vrs, list) or len(vrs) < 2:
+            raise RuntimeError(f"sheet read failed at row {start}")
+        abc, e = vrs[0].get("values") or [], vrs[1].get("values") or []
+        if any(not isinstance(r, list) for r in abc + e):
+            raise RuntimeError(f"sheet read incomplete at row {start}")
+        n = max(len(abc), len(e))
+        for i in range(n):
+            a = (abc[i] if i < len(abc) else []) + [""] * 3
+            rows.append([a[0], a[1], a[2], "", (e[i][0] if i < len(e) and e[i] else ""), "", "", ""])
+        if n < 200:
+            break
+        start = end + 1
+    if not rows:
+        raise RuntimeError("sheet read returned nothing")
+    return rows
 
 
 def flush(cfg: dict, home: Path) -> str:

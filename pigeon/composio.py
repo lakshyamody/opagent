@@ -78,6 +78,8 @@ def execute(key: str, slug: str, args: dict, account: str | None = None) -> dict
     err = r.get("error") or resp.get("error")
     if not res or err or resp.get("successful") is False:
         raise RuntimeError(f"{slug}: {str(err or out.get('error') or r)[:300]}")
+    if "data_preview" in resp and "data" not in resp:  # Composio only sent a preview: never act on partial data
+        raise RuntimeError(f"{slug}: response too large to read in one go")
     return _unwrap(r)
 
 
