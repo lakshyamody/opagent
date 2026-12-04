@@ -771,6 +771,19 @@ class Agent:
             jobs.demolists(self)
 
     # ------------------------------------------------------------------ control file (~/Pigeon/control.json)
+    def code_stamp(self):
+        """mtimes of the agent's own code and config, to notice an update and reload without a manual restart."""
+        files = list((APP / "pigeon").glob("*.py")) + [APP / "pigeon" / "li.js"]
+        if getattr(self, "cfg_path", None):
+            files.append(Path(self.cfg_path))
+        out = []
+        for f in files:
+            try:
+                out.append((f.name, f.stat().st_mtime))
+            except OSError:
+                pass
+        return tuple(sorted(out))
+
     def control(self):
         """~/Pigeon/control.json, applied once then renamed:
         {"remove_lists": ["Name"], "add_lists": [{"name", "acct"}], "messages": [{"name", "acct", "text"}]}"""
@@ -920,6 +933,7 @@ class Agent:
                 log.info("list queue: dropped %d early backlog jobs to re-check them (D2C founders since %s only)", len(q) - len(keep),
                          self.cfg.get("list_backlog_since", "2026-11-23"))
             self.say("running", f"Live agent started{' (DRY RUN: nothing will be sent)' if self.dry else ''}.")
+            stamp0 = self.code_stamp()
             while True:
                 t0 = time.time()
                 try:
@@ -928,6 +942,11 @@ class Agent:
                     log.error("cycle: %s\n%s", e, traceback.format_exc())
                 if once:
                     return
+                if not self.dry and self.code_stamp() != stamp0:
+                    # new code or config on disk: exit between cycles and launchd (KeepAlive) starts the new version
+                    self.say("updating", "New code or config found, restarting myself to load it.")
+                    logging.shutdown()
+                    os._exit(0)
                 self.doing(f"Waiting for the next check (every {self.cfg.get('poll_seconds', 90)}s)")
                 time.sleep(max(15, self.cfg.get("poll_seconds", 90) + random.uniform(-15, 15) - (time.time() - t0)))
 
