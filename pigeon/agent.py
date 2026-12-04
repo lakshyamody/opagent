@@ -742,6 +742,18 @@ class Agent:
                         acc = self.ready(a)
                         if acc:
                             self.scan_followups(acc)
+        if (self.cfg.get("composio") or {}).get("api_key") and time.time() - getattr(self, "_sheet_at", 0) > 600:
+            self._sheet_at = time.time()
+
+            def _flush():
+                try:
+                    r = sheet.flush(self.cfg, HOME)
+                    if r:
+                        log.info("sheet: %s", r)
+                except Exception as e:
+                    log.warning("sheet sync failed: %s", e)
+            import threading
+            threading.Thread(target=_flush, daemon=True).start()
         bk = f"backlogdone:{rules.ist():%Y-%m-%d}"
         if self.jobs.get("auto_lists", True) and self.has_claude and not self.store.get(bk):
             for a in self.cfg["accounts"]:

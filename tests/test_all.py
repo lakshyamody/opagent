@@ -384,3 +384,26 @@ def test_replies_go_to_the_sheet(agent, monkeypatch):
     agent.check_inbox(FakeAcc("Lakshya", th))
     assert rows and rows[0]["founder"] == "Neha Shah" and rows[0]["yes"] == "Yes"
     assert "yes please" in rows[0]["latest"] and "qual1 question sent" in rows[0]["latest"]
+
+
+def test_sheet_flush_updates_and_adds(tmp_path, monkeypatch):
+    from pigeon import sheet
+    import json as J
+    rows = [["Account", "Founder", "Company", "Website", "ICP", "Latest", "Next", "Yes"],
+            ["Lakshya", "Dr. Biswajit Tripathy", "Teasana", "x", "", "old", "old", "Yes"]]
+    sent = {}
+    monkeypatch.setattr(sheet, "_accounts", lambda key: ["ca_1"])
+    def tool(key, acct, slug, args):
+        if slug == "GOOGLESHEETS_BATCH_GET":
+            return {"valueRanges": [{"values": rows}]}
+        sent.update({d["range"]: d["values"][0][0] for d in args["data"]})
+        return {}
+    monkeypatch.setattr(sheet, "_tool", tool)
+    (tmp_path / "sheet_outbox.jsonl").write_text("\n".join(J.dumps(x) for x in [
+        {"account": "Lakshya", "founder": "DR. BISWAJIT TRIPATHY", "latest": "new", "next": "wait", "icp": "tea"},
+        {"account": "Thea", "founder": "Neha Shah", "company": "Naya", "latest": "hi", "next": "list", "yes": "Yes"}]) + "\n")
+    r = sheet.flush({"composio": {"api_key": "k"}}, tmp_path)
+    assert r == "1 updated, 1 added"
+    assert sent["Untitled!F2"] == "new" and sent["Untitled!E2"] == "tea" and sent["Untitled!B3"] == "Neha Shah"
+    assert (tmp_path / "sheet_outbox.offset").read_text() == "2"
+    assert sheet.flush({"composio": {"api_key": "k"}}, tmp_path) == ""

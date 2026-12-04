@@ -124,5 +124,9 @@
   "sheet": {
     "url": "",
     "secret": ""
+  },
+  "composio": {
+    "api_key": "",
+    "sheets_account": ""
   }
 }
