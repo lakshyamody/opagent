@@ -884,6 +884,12 @@ class Agent:
             if ok:
                 sheet.push(self.cfg, {"account": a, "founder": name,
                                       "latest": f"{sheet.stamp()}: we replied: '{' '.join(text.split())[:150]}'"})
+        for a in cmd.get("unpause", []):
+            # only after a person checked the account is fine (e.g. a false alarm right after Chrome restarted)
+            if a in self.cfg["accounts"]:
+                self.store.set(f"pause:{a}", 0)
+                self.store.event(a, "unpaused", "", "unpaused by control file")
+                done.append(f"{a}: unpaused")
         for item in cmd.get("emails", []):
             # {"to", "subject", "body", "file"?, "name"?}: sent once, from Lakshya's Gmail
             try:

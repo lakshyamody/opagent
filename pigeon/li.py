@@ -26,6 +26,26 @@ def port_up(port: int) -> bool:
         return False
 
 
+def kill_chrome(profile_dir: str) -> None:
+    """Quit the Chrome instance that uses this profile folder (only ours: matched by its --user-data-dir)."""
+    d = os.path.expanduser(profile_dir)
+    subprocess.run(["pkill", "-f", f"user-data-dir={d}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for _ in range(20):
+        if subprocess.run(["pgrep", "-f", f"user-data-dir={d}"], stdout=subprocess.DEVNULL).returncode != 0:
+            break
+        time.sleep(0.5)
+    else:
+        subprocess.run(["pkill", "-9", "-f", f"user-data-dir={d}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(1)
+    try:  # Chrome refuses to start if the old instance left its lock behind
+        for f in ("SingletonLock", "SingletonSocket", "SingletonCookie"):
+            p = Path(d) / f
+            if p.is_symlink() or p.exists():
+                p.unlink()
+    except Exception:
+        pass
+
+
 def launch_chrome(port: int, profile_dir: str, url: str = "https://www.linkedin.com/messaging/") -> None:
     """Start a separate Chrome instance for one account (its own profile folder, its own sign-in)."""
     if port_up(port):
@@ -51,11 +71,36 @@ class Account:
         self.page = None
         self.me = None
 
+    def reset(self):
+        """Forget the connection (after the Mac sleeps it goes stale); the next call reconnects."""
+        try:
+            if self.browser is not None:
+                self.browser.close()
+        except Exception:
+            pass
+        self.browser, self.page = None, None
+
+    def _connect(self):
+        url = f"http://127.0.0.1:{self.cfg['port']}"
+        try:
+            return self.pw.chromium.connect_over_cdp(url, timeout=40000)
+        except Exception:
+            # Chrome is up but not answering (usually after sleep): quit it and start it again
+            kill_chrome(self.cfg["profile_dir"])
+            launch_chrome(self.cfg["port"], self.cfg["profile_dir"])
+            time.sleep(3)
+            return self.pw.chromium.connect_over_cdp(url, timeout=60000)
+
     def _page(self):
         if self.page is not None and not self.page.is_closed():
-            return self.page
+            try:
+                if self.browser is not None and self.browser.is_connected():
+                    return self.page
+            except Exception:
+                pass
+            self.reset()
         launch_chrome(self.cfg["port"], self.cfg["profile_dir"])
-        self.browser = self.pw.chromium.connect_over_cdp(f"http://127.0.0.1:{self.cfg['port']}")
+        self.browser = self._connect()
         ctx = self.browser.contexts[0] if self.browser.contexts else self.browser.new_context()
         # our own background tab, never the one the person is looking at
         pg = None
@@ -64,21 +109,36 @@ class Account:
                 pg = p
         if pg is None:
             pg = ctx.new_page()
+            # a fresh Chrome has no JSESSIONID yet (it's a session cookie), so load a real page first,
+            # otherwise every API call gets a 403 that looks like LinkedIn pushing back
+            if "JSESSIONID" not in {c.get("name") for c in ctx.cookies("https://www.linkedin.com")}:
+                pg.goto("https://www.linkedin.com/feed/", wait_until="domcontentloaded", timeout=60000)
+                pg.wait_for_timeout(4000)
             pg.goto("https://www.linkedin.com/robots.txt", wait_until="domcontentloaded", timeout=45000)
         self.page = pg
         return pg
 
     def _ev(self, expr: str, arg=None):
         pg = self._page()
-        pg.evaluate(JS)
+        try:
+            pg.evaluate(JS)
+        except Exception as e:
+            if "closed" in str(e).lower() or "disconnected" in str(e).lower():
+                self.reset()
+                pg = self._page()
+                pg.evaluate(JS)
+            else:
+                raise
         try:
             return pg.evaluate(expr, arg)
         except Exception as e:  # playwright wraps JS errors
             msg = str(e)
             if "BLOCKED" in msg:
                 raise Blocked(msg[:300])
-            if "Execution context was destroyed" in msg or "Target closed" in msg:
+            if "Execution context was destroyed" in msg:
                 self.page = None
+            elif "closed" in msg.lower() or "disconnected" in msg.lower():
+                self.reset()
             raise
 
     def whoami(self) -> dict:
