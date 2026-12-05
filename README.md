@@ -65,3 +65,17 @@ Every send checks the thread first (call link already there? reminder already th
 
 - `~/.pigeon-live/` app, Python environment, Chrome profiles, `config.json`
 - `~/Pigeon/` logs, `pigeon.db` (what was sent and seen), reports, trackers, demo lists, won clients, lessons
+
+## Demo lists with Kestrel's reddit-leads
+
+`"list_source": "leads"` builds every demo list the way Kestrel does (npmiaman/kestrel): Aman's reddit-leads skill
+(`pigeon/leads/skill`, with its scripts in `pigeon/leads/scripts`, unchanged from Kestrel) finds the people, reading
+Reddit only through Pigeon's reader on the VM over ssh, and writes `<brand>demolist.xlsx`. Lakshya's demo-list process
+(`prompts/demolists_process.md`) then turns that raw sheet into `<Brand> Demo List.xlsx`, which the agent sends.
+
+Set it up once:
+1. This Mac needs key-based ssh to the reader VM: `ssh user@host echo ok` must work without a password prompt.
+2. In `config.json`: `"leads": {"vm": "user@host"}` (optional: `"ssh_key"`, `"container"`, `"count"`, `"minutes"`).
+3. Check it: `~/.pigeon-live/venv/bin/python ~/.pigeon-live/app/pigeon/leads/run.py check`.
+
+Raw sheets are kept in `~/Pigeon/demolists/raw`, work folders in `~/Pigeon/demolists/work`.

@@ -118,8 +118,76 @@ def _collect(work: Path, job: dict, brand: str) -> dict:
             "users": res.get("users", []), "verdict": verdict}
 
 
+def make_list_leads(job: dict, cfg: dict) -> dict:
+    """Kestrel's reddit-leads skill finds the people (reading Reddit only through Pigeon's reader on the VM) and writes
+    <slug>demolist.xlsx; then Lakshya's demo-list process turns that raw sheet into "<Brand> Demo List.xlsx"."""
+    import re
+    import shutil
+    import time
+    from . import leads
+    from .leads import reader
+    root = Path(__file__).resolve().parent.parent
+    home = Path(job["out_dir"]).parents[1]  # ~/Pigeon
+    claude = cfg.get("claude_cmd", "claude")
+    chk = reader.check()
+    if not chk.get("ok"):
+        return {"error": f"Pigeon's reader isn't reachable: {chk.get('note', '')[:200]}"}
+    brand, website = job.get("brand") or "", job.get("website") or ""
+    if not website:  # find the brand's site first (Claude reads it; no Reddit involved)
+        pl = lists.plan(claude, brand, "", job["name"], job.get("headline", ""), job.get("thread", ""))
+        website, brand = pl.get("website") or "", brand or pl.get("brand") or ""
+    if not website:
+        return {"error": "couldn't find the brand's website"}
+    slug = re.sub(r"[^a-z0-9]+", "", (brand or job["name"]).lower()) or "brand"
+    work = home / "demolists" / "work" / f"{slug}-leads-{int(time.time())}"
+    work.mkdir(parents=True, exist_ok=True)
+    sk, run, py = leads.skill_dir(), Path(leads.__file__).resolve().parent / "run.py", sys.executable
+    lim = cfg.get("leads") or {}
+    p = (root / "prompts" / "list_leads.md").read_text()
+    for k, v in {"NAME": job["name"], "HEADLINE": job.get("headline", "") or "unknown", "BRAND": brand or "unknown", "WEBSITE": website,
+                 "THREAD": (job.get("thread", "") or "")[-4000:] or "(not read)", "WORK": str(work), "SLUG": slug, "SK": str(sk),
+                 "PY": py, "RUN": str(run), "COUNT": str(lim.get("count", 20)),
+                 "SEEN": ", ".join(job.get("seen_users", [])[-300:]) or "none"}.items():
+        p = p.replace("{{" + k + "}}", v)
+    tools = ",".join(["Read", "Write", "Edit", "Glob", "Grep", f"Bash({py} {run}:*)", "Bash(mkdir:*)", "Bash(ls:*)", "WebFetch", "WebSearch"])
+    brain.run(p, claude, cwd=str(work), tools=tools, timeout=int(lim.get("minutes", 60)) * 60)
+    res = json.loads((work / "result.json").read_text()) if (work / "result.json").exists() else {}
+    raw = work / f"{slug}demolist.xlsx"
+    if res.get("error") or not raw.exists():
+        return {"error": res.get("error") or "the reddit-leads skill produced no sheet", "work": str(work)}
+    brand = res.get("brand") or brand
+    (home / "demolists" / "raw").mkdir(parents=True, exist_ok=True)
+    shutil.copy(raw, home / "demolists" / "raw" / raw.name)  # keep the raw sheet next to the finished lists
+    # Lakshya's demo-list process on the raw sheet (the same step as a raw file dropped in demolists/inbox)
+    out_name = f"{brand or job['name']} Demo List.xlsx"
+    shutil.copy(root / "prompts" / "demolists_process.md", work / "demolists_process.md")
+    p2 = (root / "prompts" / "demolist.md").read_text().replace("{{RAW}}", raw.name).replace("{{BRAND}}", brand) \
+        .replace("{{WEBSITE}}", website).replace("{{NOTES}}", (job.get("thread", "") or "")[-2000:]) \
+        .replace("{{DELIVERED}}", str(home / "demolists" / "sent")).replace("{{OUT}}", out_name)
+    brain.run(p2, claude, cwd=str(work), tools="Read,Write,Edit,Bash(python3:*),Bash(pip3:*),WebFetch,WebSearch", timeout=2400)
+    if not (work / out_name).exists():
+        return {"error": "Lakshya's demo-list process produced no file from the raw sheet", "work": str(work)}
+    dest = Path(job["out_dir"])
+    dest.mkdir(parents=True, exist_ok=True)
+    shutil.copy(work / out_name, dest / out_name)
+    verdict = (work / "verdict.md").read_text()[:600] if (work / "verdict.md").exists() else ""
+    return {"path": str(dest / out_name), "brand": brand, "website": website, "count": _count(dest / out_name),
+            "users": res.get("users", []), "verdict": verdict, "work": str(work)}
+
+
+def _count(path: Path):
+    try:
+        from openpyxl import load_workbook
+        ws = load_workbook(str(path), read_only=True).active
+        return sum(1 for r in ws.iter_rows(min_row=2, values_only=True) if any(v not in (None, "") for v in r)) or None
+    except Exception:
+        return None
+
+
 def make_list(job: dict, cfg: dict) -> dict:
     src = cfg.get("list_source", "kestrel")
+    if src == "leads":
+        return make_list_leads(job, cfg)
     if src == "kestrel":
         return make_list_kestrel(job, cfg)
     if src == "claude":

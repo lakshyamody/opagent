@@ -426,3 +426,36 @@ def test_email_given_after_list_sends_it(agent, monkeypatch, tmp_path):
     assert sent and sent[0][0] == "neha@naya.in" and sent[0][1] == "Reddit conversations for Naya"
     agent.check_inbox(FakeAcc("Lakshya", th))
     assert len(sent) == 1
+
+
+def test_leads_pipeline_scripts(tmp_path, monkeypatch):
+    """Kestrel's reddit-leads commands: search -> corpus -> get -> build, with Pigeon's reader faked."""
+    import subprocess, sys, json as J, datetime as D
+    from pigeon.leads import reader, cli
+    now = D.datetime.utcnow()
+    def post(i, author, title, days=2):
+        return {"id": f"p{i}", "subreddit": "IndianSkincareAddicts", "title": title, "url": f"https://www.reddit.com/r/x/comments/p{i}/t/",
+                "author": author, "created": (now - D.timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%S.000Z"), "score": 3,
+                "upvote_ratio": 1.0, "num_comments": 4, "flair": None, "is_crosspost": False, "body": "need a sunscreen for oily skin", "link": None, "locked": False}
+    monkeypatch.setattr(reader, "_vm", lambda *a, **k: [post(1, "alice", "best sunscreen for oily skin?"), post(2, "bob", "sunscreen that doesn't leave a white cast")])
+    q = tmp_path / "q_a.txt"
+    q.write_text("IndianSkincareAddicts|sunscreen oily\n-|white cast sunscreen\n")
+    assert "2 searches" in cli.search_batch(str(tmp_path), "a", str(q))
+    run = str(__import__("pathlib").Path(cli.__file__).with_name("run.py"))
+    r = subprocess.run([sys.executable, run, "corpus", str(tmp_path), "a", "--since", "30"], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    (tmp_path / "leads.json").write_text(J.dumps([
+        {"id": "p1", "segment": "Oily skin", "signal": "Stated", "grade": "Good", "why": "asks for a sunscreen for oily skin", "dm": "hey saw your post, what have you tried so far?"},
+        {"id": "p2", "segment": "White cast", "signal": "Stated", "grade": "Maybe", "why": "wants no white cast", "dm": "hey, which ones gave you a white cast?"}]))
+    r = subprocess.run([sys.executable, run, "build", str(tmp_path / "leads.json"), "--name", "nayademolist", "--website", "https://naya.in",
+                        "--sheet", "Naya", "--out-dir", str(tmp_path)], capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (tmp_path / "nayademolist.xlsx").exists()
+
+
+def test_leads_list_needs_the_reader(monkeypatch, tmp_path):
+    from pigeon import worker
+    from pigeon.leads import reader
+    monkeypatch.setattr(reader, "check", lambda: {"ok": False, "note": "no reader VM set"})
+    res = worker.make_list({"name": "Neha Shah", "out_dir": str(tmp_path / "lists" / "sent")}, {"list_source": "leads"})
+    assert "reader" in res["error"]

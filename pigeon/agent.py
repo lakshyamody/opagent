@@ -419,6 +419,14 @@ class Agent:
                 return
         elif self.cfg.get("list_source", "claude") == "claude":
             pass
+        elif self.cfg.get("list_source") == "leads":
+            if not (self.cfg.get("leads") or {}).get("vm"):
+                if not self.store.get("warned_leads"):
+                    self.store.set("warned_leads", True)
+                    self.say("lists waiting", "Lists are queued for Kestrel's reddit-leads. Put the reader VM's ssh address in config.json (leads.vm).", True)
+                due = [j for j in due if j["type"] != "list"]
+                if not due:
+                    return
         elif self.cfg.get("list_source") == "kestrel" and not (self.cfg.get("kestrel") or {}).get("demo_profile_id"):
             if not self.store.get("warned_kestrel"):
                 self.store.set("warned_kestrel", True)

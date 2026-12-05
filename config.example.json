@@ -119,7 +119,7 @@
     "client_secret": "",
     "user_agent": "macos:pigeon-lists:1.0 (by /u/YOUR_REDDIT_USERNAME)"
   },
-  "list_source": "kestrel",
+  "list_source": "leads",
   "lists_auto_send": true,
   "sheet": {
     "url": "",
@@ -130,5 +130,12 @@
     "sheets_account": "",
     "gmail_from": "lakshyamody@gmail.com",
     "email_lists": false
+  },
+  "leads": {
+    "vm": "",
+    "container": "pigeon-backend-reader-1",
+    "ssh_key": "",
+    "count": 20,
+    "minutes": 60
   }
 }
