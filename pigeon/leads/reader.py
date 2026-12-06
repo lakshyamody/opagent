@@ -34,7 +34,8 @@ def _vm(*args: str, timeout: int = 600):
     s = settings()
     container = s.get("container") or "pigeon-backend-reader-1"
     cmd = "docker exec {} npx tsx src/cli.ts {}".format(container, " ".join(shlex.quote(a) for a in args))
-    ssh = ["ssh", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=10", "-o", "BatchMode=yes"]
+    ssh = ["ssh", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=10", "-o", "BatchMode=yes",
+           "-o", "StrictHostKeyChecking=accept-new"]
     if s.get("ssh_key"):
         ssh += ["-i", os.path.expanduser(s["ssh_key"])]
     r = subprocess.run(ssh + [vm_host(), cmd], capture_output=True, text=True, timeout=timeout)

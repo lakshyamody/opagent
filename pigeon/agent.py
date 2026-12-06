@@ -461,6 +461,12 @@ class Agent:
 
     def on_list(self, job, res):
         a, name = job["acct"], job["name"]
+        if res.get("retry"):  # the reader was down: keep their place and try again later, nobody is dropped
+            self.queue_job(dict(job, due=time.time() + 1800))
+            if time.time() - (self.store.get("warned_reader") or 0) > 6 * 3600:
+                self.store.set("warned_reader", time.time())
+                self.say("lists waiting", f"Can't reach Pigeon's reader, so lists are on hold and will retry every 30 min. {res.get('error', '')[:200]}", True)
+            return
         if res.get("error"):
             self.store.event(a, "list_failed", name, res["error"])
             self.say("list not built", f"{name} ({a}): {res['error']}. You'll need to send this one yourself.", True)

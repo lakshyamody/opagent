@@ -131,7 +131,7 @@ def make_list_leads(job: dict, cfg: dict) -> dict:
     claude = cfg.get("claude_cmd", "claude")
     chk = reader.check()
     if not chk.get("ok"):
-        return {"error": f"Pigeon's reader isn't reachable: {chk.get('note', '')[:200]}"}
+        return {"error": f"Pigeon's reader isn't reachable: {chk.get('note', '')[:200]}", "retry": True}
     brand, website = job.get("brand") or "", job.get("website") or ""
     if not website:  # find the brand's site first (Claude reads it; no Reddit involved)
         pl = lists.plan(claude, brand, "", job["name"], job.get("headline", ""), job.get("thread", ""))
