@@ -459,3 +459,16 @@ def test_leads_list_needs_the_reader(monkeypatch, tmp_path):
     monkeypatch.setattr(reader, "check", lambda: {"ok": False, "note": "no reader VM set"})
     res = worker.make_list({"name": "Neha Shah", "out_dir": str(tmp_path / "lists" / "sent")}, {"list_source": "leads"})
     assert "reader" in res["error"]
+
+
+def test_queued_list_followup_fills_brand_and_skips_repliers(agent, monkeypatch):
+    th = {"u21": thread("u21", "Jyoti", "Thakur", [{"mine": False, "ago_h": 80, "text": "yes pls"},
+                                                    {"mine": True, "ago_h": 72, "text": "Hey Jyoti, I've put together the list for Mama's Care.\n\nI've picked out 15"}]),
+          "u22": thread("u22", "Ravi", "Shah", [{"mine": True, "ago_h": 72, "text": "Hey Ravi, I've put together the list for Naya."},
+                                                 {"mine": False, "ago_h": 1, "text": "thanks, looking"}])}
+    acc = FakeAcc("Lakshya", th)
+    monkeypatch.setattr(agent, "in_hours", lambda: True)
+    txt = "Hey {first}, just checking in on the list for {brand}.\n\nhow we'd run this for {brand}."
+    for n in ("Jyoti Thakur", "Ravi Shah"):
+        agent.send_queued_msg(acc, {"name": n, "text": txt, "kind": "list_fu", "acct": "Lakshya"})
+    assert len(acc.sent) == 1 and acc.sent[0][1] == "Hey Jyoti, just checking in on the list for Mama's Care.\n\nhow we'd run this for Mama's Care."

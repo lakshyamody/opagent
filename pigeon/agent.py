@@ -548,6 +548,11 @@ class Agent:
         q = self.store.get("jobs") or []
         keep = []
         for j in q:
+            if j["type"] == "msg_send" and j["due"] <= time.time() and self.in_hours():
+                acc = self.ready(j["acct"])
+                if acc:
+                    self.send_queued_msg(acc, j)
+                    continue
             if j["type"] in ("opener_send", "list_send") and j["due"] <= time.time() and self.in_hours():
                 acc = self.ready(j["acct"])
                 if acc:
@@ -556,6 +561,33 @@ class Agent:
             keep.append(j)
         if len(keep) != len(q):
             self.store.set("jobs", keep)
+
+    def send_queued_msg(self, acc, j):
+        """A message queued from the control file: skipped if they've written since (we no longer spoke last)."""
+        name = j["name"]
+        if rules.is_dnc(name, "", self.cfg.get("do_not_contact")):
+            return
+        hit = [c for c in acc.convs(now_ms() - 90 * 86400000, max_pages=15) if rules.norm(f"{c['first']} {c['last']}") == rules.norm(name)]
+        if not hit:
+            self.store.event(acc.name, "skipped", name, "queued message: no conversation found")
+            return
+        msgs = acc.msgs(hit[0]["urn"])
+        if rules.waiting_on_us(msgs):
+            self.store.event(acc.name, "skipped", name, "queued message: they replied, so it wasn't sent")
+            return
+        text = j["text"]
+        if "{brand}" in text:
+            m = None
+            for x in reversed(msgs):
+                if x.get("mine"):
+                    m = re.search(r"(?:the list for|found for|conversations for) ([^\n.!?]{2,40}?)(?:[.!?\n]|$)", x.get("text", ""))
+                    if m:
+                        break
+            brand = m.group(1).strip() if m else ""
+            text = text.replace("for {brand}", f"for {brand}" if brand else "for you").replace("{brand}", brand or "you")
+        if "{first}" in text:
+            text = text.replace("{first}", rules.first_name(f"{hit[0]['first']} {hit[0]['last']}"))
+        self._send(acc, hit[0]["urn"], text, j.get("kind", "manual"), name)
 
     def scan_openers(self, acc):
         a = acc.name
@@ -911,6 +943,13 @@ class Agent:
             if ok:
                 sheet.push(self.cfg, {"account": a, "founder": name,
                                       "latest": f"{sheet.stamp()}: we replied: '{' '.join(text.split())[:150]}'"})
+        gap = 0
+        for item in cmd.get("queue_messages", []):
+            # {"name", "acct", "text", "kind"?}: sent later by the agent, spaced out, only if we still spoke last
+            gap += float(cmd.get("spacing_min", 4)) * 60 * random.uniform(0.8, 1.3)
+            self.queue_job({"type": "msg_send", "acct": item.get("acct", "Lakshya"), "name": item["name"], "text": item["text"],
+                            "kind": item.get("kind", "manual"), "due": time.time() + gap})
+            done.append(f"{item['name']}: queued")
         for a in cmd.get("unpause", []):
             # only after a person checked the account is fine (e.g. a false alarm right after Chrome restarted)
             if a in self.cfg["accounts"]:
