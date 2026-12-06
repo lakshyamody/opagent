@@ -137,5 +137,6 @@
     "ssh_key": "",
     "count": 20,
     "minutes": 60
-  }
+  },
+  "lists_review": false
 }

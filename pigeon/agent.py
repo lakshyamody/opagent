@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import logging
 import logging.handlers
 import os
@@ -466,6 +467,18 @@ class Agent:
             if time.time() - (self.store.get("warned_reader") or 0) > 6 * 3600:
                 self.store.set("warned_reader", time.time())
                 self.say("lists waiting", f"Can't reach Pigeon's reader, so lists are on hold and will retry every 30 min. {res.get('error', '')[:200]}", True)
+            return
+        if not res.get("error") and self.cfg.get("lists_review"):
+            # hold for a look first: the file waits in demolists/review; moving it (and its .txt) to approved/ sends it
+            rv = HOME / "demolists" / "review"
+            rv.mkdir(parents=True, exist_ok=True)
+            src = Path(res["path"])
+            shutil.move(str(src), str(rv / src.name))
+            (rv / (src.stem + ".txt")).write_text(name + "\n")
+            if res.get("verdict"):
+                (rv / f"{src.stem} verdict.md").write_text(res["verdict"])
+            self.store.event(a, "list_review", name, f"{src.name} waiting in review ({res.get('count') or '?'} rows)")
+            self.say("list ready to check", f"{src.name} for {name} ({a}) is in ~/Pigeon/demolists/review. Move it and its .txt to approved/ to send.", True)
             return
         if res.get("error"):
             self.store.event(a, "list_failed", name, res["error"])
