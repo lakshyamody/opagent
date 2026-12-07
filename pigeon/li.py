@@ -170,6 +170,9 @@ class Account:
     def connections(self, pages: int = 2) -> list:
         return self._ev("(p) => window.__pg.connections(p)", pages)
 
+    def invite(self, slug: str) -> dict:
+        return self._ev("(s) => window.__pg.invite(s)", slug)
+
     def send_new(self, profile_urn: str, text: str) -> dict:
         r = self._ev("([u,t]) => window.__pg.sendNew(u,t)", [profile_urn, text])
         if r.get("status") in (429, 999):

@@ -596,6 +596,50 @@ class Agent:
         if len(keep) != len(q):
             self.store.set("jobs", keep)
 
+    def send_invites(self):
+        """One queued connection request per account per turn, spaced out, in sending hours, under a daily cap.
+        LinkedIn's own weekly limit pauses invites (only) for that account; any real pushback pauses the account."""
+        q = self.store.get("invites") or []
+        if not q or not self.in_hours():
+            return
+        cap = int(self.cfg.get("caps", {}).get("invites_per_account_per_day", 60))
+        gap = float(self.cfg.get("caps", {}).get("invite_gap_min", 6)) * 60
+        from .li import Blocked
+        for a in self.cfg["accounts"]:
+            mine = [i for i in q if i.get("acct") == a]
+            if not mine or time.time() < (self.store.get(f"invite_pause:{a}") or 0):
+                continue
+            if time.time() - (self.store.get(f"last_invite:{a}") or 0) < gap * random.uniform(0.8, 1.4):
+                continue
+            if self.store.count_since("invite", time.time() - 86400, a + ":") >= cap:
+                continue
+            acc = self.ready(a)
+            if not acc:
+                continue
+            i = mine[0]
+            self.store.set(f"last_invite:{a}", time.time())
+            try:
+                r = acc.invite(i["slug"])
+            except Blocked as e:
+                self.pause(a, str(e))
+                continue
+            except Exception as e:
+                log.warning("invite %s: %s", i["name"], e)
+                r = {"ok": False, "err": str(e)[:200]}
+            if r.get("limit"):
+                self.store.set(f"invite_pause:{a}", time.time() + 12 * 3600)
+                self.say("invite limit", f"LinkedIn's invitation limit reached on {a}'s account; connection requests resume in 12 hours "
+                                         f"({len(mine)} still queued). Messages and replies carry on.", True)
+                continue
+            q = [x for x in (self.store.get("invites") or []) if x["slug"] != i["slug"]]
+            self.store.set("invites", q)
+            if r.get("ok"):
+                self.store.mark("invite", f"{a}:{i['slug']}", {"name": i["name"]})
+                self.store.event(a, "invite", i["name"], f"{i.get('company', '')} ({i.get('country', '')})")
+                log.info("INVITE %s -> %s (%s)", a, i["name"], i.get("company", ""))
+            else:
+                self.store.event(a, "invite_skipped", i["name"], str(r.get("err") or r.get("body") or r.get("status"))[:200])
+
     def send_queued_msg(self, acc, j):
         """A message queued from the control file: skipped if they've written since (we no longer spoke last)."""
         name = j["name"]
@@ -984,6 +1028,23 @@ class Agent:
             self.queue_job({"type": "msg_send", "acct": item.get("acct", "Lakshya"), "name": item["name"], "text": item["text"],
                             "kind": item.get("kind", "manual"), "due": time.time() + gap})
             done.append(f"{item['name']}: queued")
+        if cmd.get("queue_invites"):
+            # [{"slug","name","company","sells","country","acct"}]: connection requests the agent sends itself, paced,
+            # and the people join targets.json so openers and follow-ups know them as D2C founders
+            q = self.store.get("invites") or []
+            have = {i["slug"] for i in q} | {t.get("slug") for t in self.targets}
+            new = [i for i in cmd["queue_invites"] if i.get("slug") and i["slug"] not in have]
+            self.store.set("invites", q + new)
+            tp = Path("~/.pigeon-live/targets.json").expanduser()
+            try:
+                T = json.loads(tp.read_text()) if tp.exists() else []
+                T += [{"account": i["acct"], "slug": i["slug"], "name": i["name"], "company": i.get("company", ""),
+                       "sells": i.get("sells", ""), "country": i.get("country", "")} for i in new]
+                tp.write_text(json.dumps(T, ensure_ascii=False, indent=1))
+                self.targets = T
+            except Exception as e:
+                log.error("targets.json: %s", e)
+            done.append(f"{len(new)} connection requests queued")
         for fn in cmd.get("requeue_jobs", []):
             # job files from ~/Pigeon/jobs (e.g. lists that failed while Claude was down)
             try:
@@ -1054,6 +1115,10 @@ class Agent:
                 else:
                     log.error("%s cycle error: %s\n%s", a, e, traceback.format_exc())
                     acc.page = None
+        try:
+            self.send_invites()
+        except Exception as e:
+            log.error("invites: %s\n%s", e, traceback.format_exc())
         try:
             self.run_jobs()
             self.deferred_sends()

@@ -1,6 +1,6 @@
 // Runs inside a linkedin.com page of the right account. Same Voyager calls the cloud tasks use.
 (() => {
-  if (window.__pg && window.__pg.v === 3) return 'ok';
+  if (window.__pg && window.__pg.v === 4) return 'ok';
   const csrf = () => (document.cookie.match(/JSESSIONID="?([^";]+)/) || [])[1];
   const E = s => encodeURIComponent(s).replace(/\(/g, '%28').replace(/\)/g, '%29');
   const bad = st => st === 429 || st === 999 || st === 403;
@@ -12,7 +12,7 @@
   };
   let myId = null;
   window.__pg = {
-    v: 3,
+    v: 4,
     async me() {
       const m = await get('/voyager/api/me', 'application/json');
       const mp = m.miniProfile || {};
@@ -84,6 +84,21 @@
       return out.sort((a, b) => b.at - a.at);
     },
     // first message to someone we have no conversation with
+    async invite(slug) {
+      // connection request without a note: look the profile up by its public id, then invite it
+      const p = await get('/voyager/api/identity/dash/profiles?q=memberIdentity&memberIdentity=' + encodeURIComponent(slug), 'application/json');
+      const el = (p.elements || [])[0];
+      if (!el || !el.entityUrn) return { ok: false, err: 'profile not found' };
+      const r = await fetch('/voyager/api/voyagerRelationshipsDashMemberRelationships?action=verifyQuotaAndCreateV2&decorationId=com.linkedin.voyager.dash.deco.relationships.InvitationCreationResultWithInvitee-2', {
+        method: 'POST',
+        headers: { 'csrf-token': csrf(), 'content-type': 'application/json; charset=UTF-8', accept: 'application/json', 'x-restli-protocol-version': '2.0.0' },
+        body: JSON.stringify({ invitee: { inviteeUnion: { memberProfile: el.entityUrn } } })
+      });
+      if (r.status === 999 || (r.redirected && /checkpoint|authwall|login/.test(r.url))) throw new Error('BLOCKED ' + r.status + ' ' + r.url);
+      const t = (await r.text()).slice(0, 400);
+      const limit = r.status === 429 || /LIMIT|QUOTA|weekly/i.test(t);
+      return { ok: r.status < 300, status: r.status, limit, already: /ALREADY|CANT_RESEND|PENDING|CONNECTED/i.test(t), urn: el.entityUrn, body: r.status < 300 ? '' : t };
+    },
     async sendNew(profileUrn, text) {
       if (!myId) await this.me();
       const tb = Array.from(crypto.getRandomValues(new Uint8Array(16))).map(b => String.fromCharCode(b)).join('');

@@ -473,3 +473,23 @@ def test_queued_list_followup_fills_brand_and_skips_repliers(agent, monkeypatch)
     for n in ("Jyoti Thakur", "Ravi Shah"):
         agent.send_queued_msg(acc, {"name": n, "text": txt, "kind": "list_fu", "acct": "Lakshya"})
     assert len(acc.sent) == 1 and acc.sent[0][1] == "Hey Jyoti, just checking in on the list for Mama's Care.\n\nhow we'd run this for Mama's Care."
+
+
+def test_invites_paced_and_limit_pauses(agent, monkeypatch):
+    calls = []
+    class Acc(FakeAcc):
+        def invite(self, slug):
+            calls.append(slug)
+            return {"ok": True} if slug != "lim" else {"ok": False, "limit": True}
+    acc = Acc("Lakshya", {})
+    agent.accounts["Lakshya"] = acc
+    monkeypatch.setattr(agent, "in_hours", lambda: True)
+    monkeypatch.setattr(agent, "ready", lambda a: acc if a == "Lakshya" else None)
+    agent.store.set("invites", [{"slug": "a1", "name": "A One", "acct": "Lakshya"}, {"slug": "lim", "name": "L", "acct": "Lakshya"}])
+    agent.send_invites()
+    agent.send_invites()  # too soon: gap not passed
+    assert calls == ["a1"]
+    agent.store.set("last_invite:Lakshya", 0)
+    agent.send_invites()
+    assert calls == ["a1", "lim"] and agent.store.get("invite_pause:Lakshya") > time.time()
+    assert [i["slug"] for i in agent.store.get("invites")] == ["lim"]
