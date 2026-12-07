@@ -577,9 +577,12 @@ class Agent:
     def deferred_sends(self):
         """openers held back by the daily cap, lists finished while the account was busy"""
         q = self.store.get("jobs") or []
-        keep = []
+        keep, sent_msg = [], False
         for j in q:
-            if j["type"] == "msg_send" and j["due"] <= time.time() and self.in_hours():
+            if j["type"] == "msg_send" and not sent_msg and j["due"] <= time.time() and self.in_hours() \
+                    and time.time() - (self.store.get("last_msg_send") or 0) > 200:
+                sent_msg = True  # one queued message at a time, a few minutes apart, so they never go out in a burst
+                self.store.set("last_msg_send", time.time())
                 acc = self.ready(j["acct"])
                 if acc:
                     self.send_queued_msg(acc, j)
