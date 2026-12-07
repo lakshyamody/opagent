@@ -202,6 +202,8 @@ def main():
     jp = Path(sys.argv[1])
     job = json.loads(jp.read_text())
     cfg = json.loads(Path(job["config"]).read_text())
+    if cfg.get("claude_oauth_token"):
+        brain.ENV["CLAUDE_CODE_OAUTH_TOKEN"] = cfg["claude_oauth_token"].strip()
     try:
         if job["type"] == "opener":
             res = opener(job, cfg)

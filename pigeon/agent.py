@@ -34,6 +34,10 @@ HOME = Path(os.path.expanduser("~/Pigeon"))
 log = logging.getLogger("pigeon")
 
 
+class ClaudeUnavailable(Exception):
+    pass
+
+
 def now_ms() -> int:
     return int(time.time() * 1000)
 
@@ -56,6 +60,8 @@ class Agent:
         if c.get("token"):
             self.cal = Calendly(c["token"], c["user_uri"])
         self.has_claude = brain.available(cfg.get("claude_cmd", "claude"))
+        if cfg.get("claude_oauth_token"):  # long-lived token from `claude setup-token`, for running unattended
+            brain.ENV["CLAUDE_CODE_OAUTH_TOKEN"] = cfg["claude_oauth_token"].strip()
         self.conv_cache = {}  # account -> (fetched_at, [convs])
 
     # ------------------------------------------------------------------ helpers
@@ -174,10 +180,24 @@ class Agent:
             if self.store.done("seen", key):
                 continue
             self.doing(f"Reading {c['first']} {c['last']}'s reply ({a})")
-            self.handle_reply(acc, c, msgs, w)
+            try:
+                self.handle_reply(acc, c, msgs, w)
+            except ClaudeUnavailable:
+                return  # keep since where it was, so these replies come back next time
             self.store.mark("seen", key)
             time.sleep(random.uniform(1.0, 2.5))
         self.store.set(f"since:{a}", started)
+        if self.store.get("claude_down_since"):
+            self.store.set("claude_down_since", 0)
+            self.say("claude back", "Claude is answering again; replies and lists are back to normal.", True)
+
+    def claude_down(self, err: str):
+        if not self.store.get("claude_down_since"):
+            self.store.set("claude_down_since", time.time())
+        if time.time() - (self.store.get("warned_claude") or 0) > 6 * 3600:
+            self.store.set("warned_claude", time.time())
+            self.say("claude down", "Claude isn't answering, so replies and lists are on hold (follow-ups still go). "
+                                    f"Nothing is dropped. {err[:300]}", True)
 
     def handle_reply(self, acc, c, msgs, w):
         a = acc.name
@@ -189,6 +209,10 @@ class Agent:
             tri = brain.triage(self.thread_text(msgs), new, self.cfg.get("claude_cmd", "claude"), c.get("headline", ""))
         else:
             tri = {}
+        if "claude -p failed" in str((tri or {}).get("error", "")):
+            # Claude itself is down: leave this reply unread so it's answered properly once Claude works again
+            self.claude_down(tri["error"])
+            raise ClaudeUnavailable(tri["error"])
         if not tri or "error" in tri:
             tri = {"call_request": rules.looks_like_call(new), "proposed_time": rules.mentions_time(new),
                    "plain_yes": rules.looks_like_plain_yes(new), "list_request": rules.looks_like_plain_yes(new),
@@ -462,9 +486,12 @@ class Agent:
 
     def on_list(self, job, res):
         a, name = job["acct"], job["name"]
-        if res.get("retry"):  # the reader was down: keep their place and try again later, nobody is dropped
+        if "claude -p failed" in (res.get("error") or ""):
+            self.claude_down(res["error"])
+            res = dict(res, retry=True)
+        if res.get("retry"):  # the reader or Claude was down: keep their place and try again later, nobody is dropped
             self.queue_job(dict(job, due=time.time() + 1800))
-            if time.time() - (self.store.get("warned_reader") or 0) > 6 * 3600:
+            if "claude -p failed" not in (res.get("error") or "") and time.time() - (self.store.get("warned_reader") or 0) > 6 * 3600:
                 self.store.set("warned_reader", time.time())
                 self.say("lists waiting", f"Can't reach Pigeon's reader, so lists are on hold and will retry every 30 min. {res.get('error', '')[:200]}", True)
             return
@@ -503,6 +530,10 @@ class Agent:
 
     def on_opener(self, job, res):
         a, name = job["acct"], job["name"]
+        if "claude -p failed" in str(res.get("error", "")):  # Claude down, not a bad fit: try again later
+            self.claude_down(res["error"])
+            self.queue_job(dict(job, due=time.time() + 1800))
+            return
         if res.get("error") or not res.get("fit") or not (res.get("specific") or "").strip():
             self.store.mark("opener", job["profile"], {"skipped": res.get("reason") or res.get("error", "")})
             self.store.event(a, "opener_skipped", name, res.get("reason") or res.get("error", ""))
@@ -950,6 +981,36 @@ class Agent:
             self.queue_job({"type": "msg_send", "acct": item.get("acct", "Lakshya"), "name": item["name"], "text": item["text"],
                             "kind": item.get("kind", "manual"), "due": time.time() + gap})
             done.append(f"{item['name']}: queued")
+        for fn in cmd.get("requeue_jobs", []):
+            # job files from ~/Pigeon/jobs (e.g. lists that failed while Claude was down)
+            try:
+                j = json.loads((HOME / "jobs" / Path(fn).name).read_text())
+                j.pop("id", None)
+                self.queue_job(dict(j, due=time.time()))
+                done.append(f"{j.get('name', fn)}: requeued")
+            except Exception as e:
+                done.append(f"{fn}: not requeued ({str(e)[:80]})")
+        for item in cmd.get("rehandle", []):
+            # {"name", "acct"}: a reply that was read while Claude was down; handle it again now if it's still unanswered
+            acc = self.ready(item.get("acct", "Lakshya"))
+            hit = [c for c in acc.convs(now_ms() - 30 * 86400000, max_pages=10) if rules.norm(f"{c['first']} {c['last']}") == rules.norm(item["name"])] if acc else []
+            if not hit:
+                done.append(f"{item['name']}: not found")
+                continue
+            msgs = acc.msgs(hit[0]["urn"])
+            w = rules.waiting_on_us(msgs)
+            if not w:
+                done.append(f"{item['name']}: already answered")
+                continue
+            try:
+                self.handle_reply(acc, hit[0], msgs, w)
+                done.append(f"{item['name']}: handled")
+            except ClaudeUnavailable:
+                done.append(f"{item['name']}: Claude still down")
+        if cmd.get("diag_claude"):
+            d = brain.diagnose(self.cfg.get("claude_cmd", "claude"))
+            (HOME / "claude_diag.json").write_text(json.dumps(d, indent=1))
+            done.append(f"claude diag: exit {d.get('exit')}")
         for a in cmd.get("unpause", []):
             # only after a person checked the account is fine (e.g. a false alarm right after Chrome restarted)
             if a in self.cfg["accounts"]:
