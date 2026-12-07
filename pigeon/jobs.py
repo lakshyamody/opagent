@@ -162,6 +162,8 @@ def demolists(agent) -> None:
                          "raw_stem": raw.stem})
         agent.say("raw list received", f"Building the {brand} list from {raw.name} now.")
 
+    if not agent.in_hours():  # approved lists go out in sending hours, like everything else
+        return
     for f in sorted((base / "approved").glob("*.xlsx")):
         brand = re.sub(r"(?i)\s*demo\s*list$", "", f.stem).strip()
         who = [t for t in agent.targets if rules.norm(t.get("company")) == rules.norm(brand)]

@@ -511,8 +511,8 @@ class Agent:
             self.store.event(a, "list_failed", name, res["error"])
             self.say("list not built", f"{name} ({a}): {res['error']}. You'll need to send this one yourself.", True)
             return
-        acc = self.ready(a)
-        if not acc:
+        acc = self.ready(a) if self.in_hours() else None
+        if not acc:  # account busy or outside sending hours: send it later
             self.queue_job(dict(job, due=time.time() + 600, type="list_send", result=res))
             return
         self.send_list(acc, job, res)

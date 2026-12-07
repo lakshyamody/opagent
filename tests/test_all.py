@@ -262,7 +262,8 @@ def test_flag_goes_to_lakshya(agent, monkeypatch):
     assert any("NEEDS YOU" in str(x) for x in agent.said)
 
 
-def test_list_result_sends_template_with_file(agent, tmp_path):
+def test_list_result_sends_template_with_file(agent, tmp_path, monkeypatch):
+    monkeypatch.setattr(agent, "in_hours", lambda: True)
     th = {"u7": thread("u7", "Aasim", "Khan", [{"mine": True, "ago_h": 30, "text": "opener"}, {"mine": False, "ago_h": 2, "text": "yes please"}])}
     acc = FakeAcc("Lakshya", th)
     agent.accounts["Lakshya"] = acc
